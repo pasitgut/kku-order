@@ -357,7 +357,7 @@ func newAPIRouter(deps apiRouteDeps) *gin.Engine {
 	router.MaxMultipartMemory = 50 << 20
 	router.Use(corsMiddleware())
 	router.Use(authMiddleware())
-	registerTemporaryAuthRoutes(router)
+	registerGoogleAuthRoutes(router)
 	router.GET("/health", healthHandler(db))
 	router.GET("/api/v1/dashboard", dashboardHandler(db))
 	router.GET("/api/v1/notifications/expiry", listExpiryNotifications(db))

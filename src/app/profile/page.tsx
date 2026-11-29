@@ -7,6 +7,7 @@ import { AppShell } from "@/components/app-shell";
 import { Avatar, useMe } from "@/components/me-context";
 import { ProfilePhotoDialog } from "@/components/profile-photo-dialog";
 import { SettingsCard, StatusDot } from "@/components/settings-frame";
+import { useToast } from "@/components/toast";
 import { MyActivity, formatThaiDate, getMyActivity } from "@/lib/api";
 import { PERMISSIONS, can, roleLabel } from "@/lib/permissions";
 
@@ -16,6 +17,7 @@ const actionTone: Record<string, "good" | "info" | "idle"> = { DOCUMENT_CONFIRME
 
 export default function ProfilePage() {
   const { me } = useMe();
+  const toast = useToast();
   const [activity, setActivity] = useState<MyActivity | null>(null);
   const [error, setError] = useState("");
   const [photoOpen, setPhotoOpen] = useState(false);
@@ -41,11 +43,20 @@ export default function ProfilePage() {
           <button type="button" onClick={() => setPhotoOpen(true)} className="focus-ring text-[13px] font-medium text-[var(--accent)] hover:underline">เปลี่ยนรูปโปรไฟล์</button>
         </div>
         <dl>{details.map(([label, value]) => <div key={label} className="border-b border-[var(--line-soft)] px-6 py-3.5"><dt className="text-xs text-[var(--muted)]">{label}</dt><dd className="mt-0.5 break-all text-sm font-medium">{value}</dd></div>)}
-          <div className="px-6 py-3.5"><dt className="text-xs text-[var(--muted)]">เข้าสู่ระบบผ่าน</dt><dd className="mt-0.5 flex items-center gap-2 text-sm font-medium"><StatusDot tone="good" />SSO มหาวิทยาลัย</dd></div>
+          <div className="px-6 py-3.5"><dt className="text-xs text-[var(--muted)]">เข้าสู่ระบบผ่าน</dt><dd className="mt-0.5 flex items-center gap-2 text-sm font-medium"><StatusDot tone="good" />{me?.authMode === "google" ? "บัญชี Google" : "SSO มหาวิทยาลัย"}</dd></div>
         </dl>
         <div className="space-y-3 border-t border-[var(--line)] bg-[var(--surface-muted)] px-6 py-4">
-          <p className="text-xs font-light leading-6 text-[var(--muted)]">ข้อมูลบัญชีมาจากระบบของมหาวิทยาลัย แก้ไขชื่อหรืออีเมลได้ที่ระบบต้นทาง</p>
-          <a href={logoutUrl} className="focus-ring flex h-11 items-center justify-center gap-2 rounded-md border border-[var(--line-strong)] bg-white text-sm hover:bg-[var(--line-soft)]"><SignOut size={17} />ออกจากระบบ</a>
+          <p className="text-xs font-light leading-6 text-[var(--muted)]">{me?.authMode === "google" ? "ข้อมูลบัญชีเชื่อมต่อจากบัญชี Google และฐานข้อมูลบุคลากรของวิทยาลัย" : "ข้อมูลบัญชีมาจากระบบของมหาวิทยาลัย แก้ไขชื่อหรืออีเมลได้ที่ระบบต้นทาง"}</p>
+          <a href={me?.authMode === "google" ? "/" : logoutUrl} onClick={me?.authMode === "google" ? async (event) => {
+            event.preventDefault();
+            try {
+              const response = await fetch("/backend/api/v1/auth/logout", { method: "POST" });
+              if (!response.ok) { toast("ออกจากระบบไม่สำเร็จ กรุณาลองอีกครั้ง", { kind: "error" }); return; }
+              window.location.assign("/");
+            } catch {
+              toast("เชื่อมต่อระบบเพื่อออกจากระบบไม่ได้ กรุณาลองอีกครั้ง", { kind: "error" });
+            }
+          } : undefined} className="focus-ring flex h-11 items-center justify-center gap-2 rounded-md border border-[var(--line-strong)] bg-white text-sm hover:bg-[var(--line-soft)]"><SignOut size={17} />ออกจากระบบ</a>
         </div>
       </section>
 

@@ -32,7 +32,6 @@ var auditedRoutes = map[string][]string{
 var unauditedRoutes = map[string]string{
 	"POST /api/v1/settings/ocr/test":   "only calls the OCR API to check the connection; writes nothing",
 	"POST /api/v1/settings/drive/test": "only checks that the Drive folder is reachable; writes nothing",
-	"POST /api/v1/auth/login":          "creates an in-memory authentication session; no application data changes",
 	"POST /api/v1/auth/logout":         "revokes an in-memory authentication session; no application data changes",
 }
 

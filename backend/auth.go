@@ -10,38 +10,42 @@ import (
 )
 
 const (
-	authUserKey = "docflow.auth.user"
-	authRoleKey = "docflow.auth.role"
+	authUserKey        = "docflow.auth.user"
+	authRoleKey        = "docflow.auth.role"
+	authModeKey        = "docflow.auth.mode"
+	authDisplayNameKey = "docflow.auth.displayName"
+	authEmailKey       = "docflow.auth.email"
 )
 
 func authMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if temporaryAuthEndpoint(c.Request.URL.Path) {
+		if googleAuthEndpoint(c.Request.URL.Path) {
 			c.Next()
 			return
 		}
-		if temporaryAuthEnabled() {
-			c.Header("Cache-Control", "no-store")
-			c.Header("Pragma", "no-cache")
+		if googleAuthEnabled() {
+			googleNoStore(c)
 			if c.Request.URL.Path == "/health" {
 				c.Next()
 				return
 			}
-			if _, _, ok := temporaryConfig(c); !ok {
+			if _, _, _, ok := googleConfigCheck(c); !ok {
 				return
 			}
-			session, ok := temporarySessionForToken(cookieToken(c), time.Now())
+			session, ok := googleSessionForToken(namedCookie(c, googleSessionCookie), time.Now())
 			if !ok {
-				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "กรุณาเข้าสู่ระบบ"})
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "กรุณาเข้าสู่ระบบด้วยบัญชี Google"})
 				return
 			}
-			if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead && c.Request.Method != http.MethodOptions && !temporaryOriginAllowed(c) {
+			if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead && c.Request.Method != http.MethodOptions && !googleOriginAllowed(c) {
 				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "คำขอไม่ตรงกับเว็บไซต์ที่อนุญาต"})
 				return
 			}
 			c.Set(authUserKey, session.userID)
 			c.Set(authRoleKey, session.role)
-			c.Set(temporaryUserKey, true)
+			c.Set(authModeKey, "google")
+			c.Set(authDisplayNameKey, session.displayName)
+			c.Set(authEmailKey, session.email)
 			c.Next()
 			return
 		}

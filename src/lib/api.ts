@@ -563,6 +563,8 @@ export type SystemSettings = {
   smtpConfigured: boolean;
   importDir: string;
   authRequired: boolean;
+  googleAuthEnabled: boolean;
+  googleAuthConfigured: boolean;
   googleDriveCredentialsConfigured: boolean;
   googleDriveAccountEmail: string;
   googleDriveFolderConfigured: boolean;
@@ -578,7 +580,7 @@ export type Me = {
   directoryUserId?: number;
   hasPhoto: boolean;
   photoVersion: number;
-  authMode?: "temporary";
+  authMode?: "google";
 };
 
 export type MyActivity = {

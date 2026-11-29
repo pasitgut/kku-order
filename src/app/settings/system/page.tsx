@@ -46,6 +46,7 @@ export default function SystemSettingsPage() {
     <SettingsCard id="runtime-config" title="การตั้งค่าฝั่งเซิร์ฟเวอร์" description="ค่าที่อ่านจาก .env เพื่อกำหนดโฟลเดอร์นำเข้าและการตรวจสอบตัวตน">
       <EnvValue label="โฟลเดอร์นำเข้าจากเซิร์ฟเวอร์" value={settings?.importDir || "-"} envKey="IMPORT_DIR" />
       <EnvValue label="บังคับยืนยันตัวตน" value={settings ? settings.authRequired ? "เปิดใช้งาน" : "ปิดใช้งาน" : "-"} envKey="AUTH_REQUIRED" tone={settings ? settings.authRequired ? "good" : "warn" : undefined} />
+      <EnvValue label="เข้าสู่ระบบด้วย Google Sign-In" value={settings ? settings.googleAuthEnabled ? (settings.googleAuthConfigured ? "เปิดใช้งาน" : "เปิดใช้งาน (ยังไม่ได้ตั้งค่า OAuth)") : "ปิดใช้งาน" : "-"} envKey="GOOGLE_AUTH_ENABLED" tone={settings ? (settings.googleAuthEnabled ? (settings.googleAuthConfigured ? "good" : "warn") : "idle") : undefined} />
     </SettingsCard>
 
     <SettingsCard id="expiry" title="การแจ้งเตือนหมดวาระ" description="ส่งอีเมลถึงผู้ถูกแต่งตั้งก่อนคำสั่งหมดวาระ">

@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ArrowClockwise, ArrowLeft, Bell, CaretDown, ChartLineUp, FileArrowUp, Files, GearSix, IdentificationBadge, MagnifyingGlass, SignOut, User, WifiSlash } from "@phosphor-icons/react";
 import { Avatar, useMe } from "@/components/me-context";
@@ -100,7 +100,6 @@ const logoutUrl = process.env.NEXT_PUBLIC_LOGOUT_URL ?? "/oauth2/sign_out";
 function UserMenu() {
   const { me, status, refresh } = useMe();
   const toast = useToast();
-  const router = useRouter();
   const pathname = usePathname();
   // ตั้งค่าและโปรไฟล์อยู่ในเมนูนี้ จึงไฮไลต์ปุ่มนี้แทนเมนูหลัก
   const current = pathname.startsWith("/settings") || pathname.startsWith("/profile");
@@ -138,12 +137,12 @@ function UserMenu() {
         {role.toUpperCase() !== "VIEWER" && <Link role="menuitem" href="/settings" onClick={() => setOpen(false)} className="focus-ring flex h-11 items-center gap-3 rounded-md px-3 text-sm hover:bg-[var(--canvas)]"><GearSix size={18} className="text-[var(--muted)]" />ตั้งค่าระบบ</Link>}
       </div>
       <div className="border-t border-[var(--line)] p-1.5">
-        <a role="menuitem" href={me?.authMode === "temporary" ? "/" : logoutUrl} onClick={me?.authMode === "temporary" ? async (event) => {
+        <a role="menuitem" href={me?.authMode === "google" ? "/" : logoutUrl} onClick={me?.authMode === "google" ? async (event) => {
           event.preventDefault();
           try {
             const response = await fetch("/backend/api/v1/auth/logout", { method: "POST" });
             if (!response.ok) { toast("ออกจากระบบไม่สำเร็จ กรุณาลองอีกครั้ง", { kind: "error" }); return; }
-            router.replace("/");
+            window.location.assign("/");
           } catch {
             toast("เชื่อมต่อระบบเพื่อออกจากระบบไม่ได้ กรุณาลองอีกครั้ง", { kind: "error" });
           }

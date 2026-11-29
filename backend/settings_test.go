@@ -115,15 +115,18 @@ func TestSystemSettingsDoNotExposeSecrets(t *testing.T) {
 	t.Setenv("SMTP_PASSWORD", "smtp-secret")
 	t.Setenv("SMTP_HOST", "smtp.example.ac.th")
 	t.Setenv("EXTERNAL_USERS_URL", "https://user:pw@api.example.com/users?token=abc")
+	t.Setenv("GOOGLE_AUTH_ENABLED", "true")
+	t.Setenv("GOOGLE_AUTH_CLIENT_ID", "google-client-id")
+	t.Setenv("GOOGLE_AUTH_CLIENT_SECRET", "google-oauth-secret")
 
 	settings := currentSystemSettings()
 	payload, _ := json.Marshal(settings)
-	for _, secret := range []string{"secret-key", "smtp-secret", ":pw@", "token=abc"} {
+	for _, secret := range []string{"secret-key", "smtp-secret", ":pw@", "token=abc", "google-oauth-secret"} {
 		if strings.Contains(string(payload), secret) {
 			t.Fatalf("system settings leaked %q: %s", secret, payload)
 		}
 	}
-	if !settings.APIKeyConfigured || settings.ExternalUsersHost != "api.example.com" || settings.SMTPHost != "smtp.example.ac.th" {
+	if !settings.APIKeyConfigured || settings.ExternalUsersHost != "api.example.com" || settings.SMTPHost != "smtp.example.ac.th" || !settings.GoogleAuthEnabled || !settings.GoogleAuthConfigured {
 		t.Fatalf("system settings = %+v, want configured flags and hosts", settings)
 	}
 }

@@ -187,23 +187,33 @@ func meHandler(db *gorm.DB) gin.HandlerFunc {
 		userID := currentUserID(c)
 		role, _ := c.Get(authRoleKey)
 		response := meResponse{UserID: userID, Role: fmt.Sprint(role), DisplayName: userID}
-		if temporary, _ := c.Get(temporaryUserKey); temporary == true {
-			response.AuthMode = "temporary"
+		if mode := c.GetString(authModeKey); mode != "" {
+			response.AuthMode = mode
+		}
+		if name := strings.TrimSpace(c.GetString(authDisplayNameKey)); name != "" {
+			response.DisplayName = name
+		}
+		if email := strings.TrimSpace(c.GetString(authEmailKey)); email != "" {
+			response.Email = email
 		}
 
-		// SSO sends an account ID; the directory tells us the person's name.
-		if user, found := loadDirectoryUserForAccount(db, userID); found {
-			response.DirectoryUserID = &user.ID
-			if name := strings.TrimSpace(displayDirectoryName(user)); name != "" {
-				response.DisplayName = name
+		if db != nil {
+			// SSO sends an account ID; the directory tells us the person's name.
+			if user, found := loadDirectoryUserForAccount(db, userID); found {
+				response.DirectoryUserID = &user.ID
+				if name := strings.TrimSpace(displayDirectoryName(user)); name != "" {
+					response.DisplayName = name
+				}
+				if user.Email != "" {
+					response.Email = user.Email
+				}
+				response.PositionTitle = firstNonEmpty(user.PositionTitle, user.JobTitle)
+				response.Department = firstNonEmpty(user.Department, user.Faculty)
 			}
-			response.Email = user.Email
-			response.PositionTitle = firstNonEmpty(user.PositionTitle, user.JobTitle)
-			response.Department = firstNonEmpty(user.Department, user.Faculty)
-		}
-		if profile, ok := loadUserProfile(db, userID); ok && profile.PhotoUpdatedAt != nil {
-			response.HasPhoto = true
-			response.PhotoVersion = profile.PhotoUpdatedAt.Unix()
+			if profile, ok := loadUserProfile(db, userID); ok && profile.PhotoUpdatedAt != nil {
+				response.HasPhoto = true
+				response.PhotoVersion = profile.PhotoUpdatedAt.Unix()
+			}
 		}
 		c.JSON(http.StatusOK, gin.H{"data": response})
 	}

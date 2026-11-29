@@ -23,7 +23,7 @@ function browserURL(request: NextRequest, pathname: string) {
   return url;
 }
 
-async function hasTemporarySession(request: NextRequest) {
+async function hasGoogleSession(request: NextRequest) {
   const sessionCookie = request.cookies.get("docflow_session");
   if (!sessionCookie) return false;
   try {
@@ -40,14 +40,17 @@ async function hasTemporarySession(request: NextRequest) {
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  if (!enabled(process.env.TEMP_AUTH_ENABLED) || enabled(process.env.AUTH_REQUIRED)) return NextResponse.next();
+  if (!enabled(process.env.GOOGLE_AUTH_ENABLED) || enabled(process.env.AUTH_REQUIRED)) return NextResponse.next();
 
-  const authenticated = await hasTemporarySession(request);
+  const authenticated = await hasGoogleSession(request);
   if (pathname === "/login") {
     return privateResponse(authenticated ? NextResponse.redirect(browserURL(request, "/")) : NextResponse.next());
   }
   if (pathname === "/") {
-    return privateResponse(authenticated ? NextResponse.next() : NextResponse.rewrite(new URL("/login", request.url)));
+    if (authenticated) return privateResponse(NextResponse.next());
+    const loginUrl = new URL("/login", request.url);
+    loginUrl.search = request.nextUrl.search;
+    return privateResponse(NextResponse.rewrite(loginUrl));
   }
   return privateResponse(authenticated ? NextResponse.next() : NextResponse.redirect(browserURL(request, "/")));
 }

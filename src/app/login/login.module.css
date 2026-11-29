@@ -1,0 +1,229 @@
+.page {
+  display: flex;
+  min-height: 100dvh;
+  flex-direction: column;
+  background:
+    radial-gradient(ellipse at 15% 55%, #dcebf8, transparent 57%),
+    linear-gradient(120deg, #edf4fa, var(--canvas) 72%);
+}
+
+.masthead {
+  background: #102640;
+  border-bottom: 3px solid var(--accent);
+  color: white;
+}
+
+.mastheadInner {
+  display: flex;
+  width: min(calc(100% - 2rem), 68rem);
+  min-height: 5.25rem;
+  align-items: center;
+  gap: clamp(.75rem, 3vw, 1.5rem);
+  margin-inline: auto;
+  padding-block: .75rem;
+}
+
+.logo {
+  width: clamp(6.5rem, 19vw, 9rem);
+  height: auto;
+  flex: none;
+}
+
+.institution {
+  padding-inline-start: clamp(.75rem, 3vw, 1.5rem);
+  border-inline-start: 1px solid rgba(255, 255, 255, .24);
+}
+
+.institution p {
+  margin: 0;
+  font-size: clamp(.75rem, 2.6vw, .9rem);
+  font-weight: 500;
+}
+
+.institution p + p {
+  margin-top: .15rem;
+  color: var(--band-text);
+  font-size: clamp(.7rem, 2.35vw, .8rem);
+  font-weight: 400;
+}
+
+.layout {
+  display: grid;
+  width: min(calc(100% - 2rem), 29rem);
+  flex: 1;
+  align-content: center;
+  gap: 1.75rem;
+  margin-inline: auto;
+  padding-block: clamp(2rem, 7vw, 5.5rem);
+}
+
+.product {
+  margin: 0 0 .6rem;
+  color: var(--accent-strong);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.title {
+  margin: 0;
+  color: var(--navy);
+  font-size: clamp(1.7rem, 5.25vw, 2.25rem);
+  font-weight: 600;
+  line-height: 1.23;
+}
+
+.title br {
+  display: none;
+}
+
+.description {
+  max-width: 25rem;
+  margin: .75rem 0 0;
+  color: var(--muted);
+  font-size: .95rem;
+  line-height: 1.75;
+}
+
+.illustration {
+  position: relative;
+  display: none;
+  width: min(100%, 25rem);
+  height: 14rem;
+  margin-top: 1.5rem;
+  background:
+    linear-gradient(90deg, #9fbdd44d 1px, transparent 1px) center / 1.5rem 1.5rem,
+    linear-gradient(#9fbdd44d 1px, transparent 1px) center / 1.5rem 1.5rem;
+  mask-image: radial-gradient(ellipse closest-side, #000 79%, transparent);
+}
+
+.sheet,
+.backSheet {
+  position: absolute;
+  width: 8rem;
+  height: 9.5rem;
+  border: 1px solid #a4c1d9;
+  border-radius: .65rem;
+}
+
+.backSheet {
+  top: 2.15rem;
+  left: calc(50% - 2.85rem);
+  transform: rotate(10deg);
+  background: #ccdfef;
+}
+
+.sheet {
+  top: 2rem;
+  left: calc(50% - 4rem);
+  display: grid;
+  align-content: center;
+  gap: .8rem;
+  padding: 1.1rem;
+  transform: rotate(-6deg);
+  background: #f8fbff;
+  box-shadow: 0 .65rem 1.25rem rgba(16, 38, 64, .12);
+  color: var(--accent-strong);
+}
+
+.documentLines {
+  height: 1.5rem;
+  background:
+    linear-gradient(#b7cde1, #b7cde1) left top / 100% 2px no-repeat,
+    linear-gradient(#b7cde1, #b7cde1) left center / 100% 2px no-repeat,
+    linear-gradient(#b7cde1, #b7cde1) left bottom / 65% 2px no-repeat;
+}
+
+.folder,
+.lock {
+  display: grid;
+  width: 3rem;
+  height: 3rem;
+  place-items: center;
+  border-radius: .65rem;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.folder {
+  position: absolute;
+  top: 7.1rem;
+  left: calc(50% + 2.65rem);
+  width: 3.65rem;
+  height: 3.65rem;
+  border: 1px solid #b6cfe3;
+  box-shadow: 0 .5rem 1.25rem rgba(16, 38, 64, .13);
+}
+
+.card {
+  align-self: center;
+  padding: clamp(1.35rem, 4vw, 2.65rem);
+  border: 1px solid #d4e0eb;
+  border-top: 4px solid var(--accent-strong);
+  border-radius: .85rem;
+  background: var(--surface);
+  box-shadow: 0 1rem 3rem rgba(16, 38, 64, .09);
+}
+
+.cardHeader {
+  margin-bottom: 1.65rem;
+}
+
+.googleButton {
+  display: flex;
+  min-height: 3rem;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: .75rem;
+  padding: .65rem 1rem;
+  border: 1px solid #cbd5e1;
+  border-radius: .5rem;
+  background: #ffffff;
+  color: #1f2933;
+  font-size: .95rem;
+  font-weight: 500;
+  text-decoration: none;
+  box-shadow: 0 1px 2px rgba(16, 38, 64, .06);
+  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.googleButton:hover {
+  background: #f8fafc;
+  border-color: #94a3b8;
+  box-shadow: 0 2px 6px rgba(16, 38, 64, .09);
+}
+
+.googleButtonPending {
+  cursor: wait;
+  opacity: .72;
+}
+
+.cardFootnote {
+  margin: 1.5rem 0 0;
+  padding-top: 1.15rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: .8rem;
+  line-height: 1.65;
+}
+
+@media (min-width: 56rem) {
+  .layout {
+    width: min(calc(100% - 4rem), 66rem);
+    grid-template-columns: minmax(0, 1fr) minmax(23rem, 27rem);
+    align-items: center;
+    gap: clamp(3rem, 8vw, 8rem);
+  }
+
+  .title {
+    font-size: clamp(2.65rem, 4vw, 3.65rem);
+  }
+
+  .title br {
+    display: initial;
+  }
+
+  .illustration {
+    display: block;
+  }
+}

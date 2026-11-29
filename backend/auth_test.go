@@ -1,10 +1,12 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
+	"net/url"
 	"testing"
 	"time"
 
@@ -25,114 +27,443 @@ func TestAuthMiddlewareRejectsMissingIdentityWhenRequired(t *testing.T) {
 	}
 }
 
-func temporaryAuthTestRouter() *gin.Engine {
-	resetTemporaryAuthState()
+func googleAuthTestRouter() *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	resetGoogleAuthState()
 	router := gin.New()
 	router.Use(authMiddleware())
-	registerTemporaryAuthRoutes(router)
+	registerGoogleAuthRoutes(router)
 	protectedHandler := func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"userId": currentUserID(c), "role": c.GetString(authRoleKey)})
 	}
 	router.GET("/protected", protectedHandler)
 	router.POST("/protected", protectedHandler)
+	router.GET("/api/v1/me", meHandler(nil))
 	router.GET("/health", func(c *gin.Context) { c.Status(http.StatusOK) })
 	return router
 }
 
-func resetTemporaryAuthState() {
-	temporaryAuthState.Lock()
-	defer temporaryAuthState.Unlock()
-	temporaryAuthState.sessions = map[string]temporarySession{}
-	temporaryAuthState.attempts = map[string]temporaryLoginAttempts{}
+func resetGoogleAuthState() {
+	googleAuthState.Lock()
+	defer googleAuthState.Unlock()
+	googleAuthState.sessions = map[string]googleSession{}
+	googleAuthState.states = map[string]googleOAuthState{}
 }
 
-func temporaryAuthRequest(router http.Handler, method, path, body, cookie string) *httptest.ResponseRecorder {
-	request := httptest.NewRequest(method, path, strings.NewReader(body))
-	request.Header.Set("Origin", "http://localhost:3000")
-	request.Header.Set("Content-Type", "application/json")
-	if cookie != "" {
-		request.Header.Set("Cookie", cookie)
+func configureGoogleAuthEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("AUTH_REQUIRED", "false")
+	t.Setenv("GOOGLE_AUTH_ENABLED", "true")
+	t.Setenv("GOOGLE_AUTH_CLIENT_ID", "test-client-id")
+	t.Setenv("GOOGLE_AUTH_CLIENT_SECRET", "test-client-secret")
+	t.Setenv("GOOGLE_AUTH_REDIRECT_URL", "")
+	t.Setenv("GOOGLE_AUTH_ALLOWED_DOMAINS", "")
+	t.Setenv("GOOGLE_AUTH_ALLOWED_EMAILS", "")
+	t.Setenv("GOOGLE_AUTH_ADMIN_EMAILS", "")
+	t.Setenv("GOOGLE_AUTH_STAFF_EMAILS", "")
+	t.Setenv("GOOGLE_AUTH_DEFAULT_ROLE", "")
+	t.Setenv("WEB_ORIGIN", "http://localhost:3000")
+}
+
+func googleAuthRequest(router http.Handler, method, path string, cookies []*http.Cookie, origin string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(method, path, nil)
+	if origin != "" {
+		request.Header.Set("Origin", origin)
+	}
+	for _, cookie := range cookies {
+		request.AddCookie(cookie)
 	}
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 	return response
 }
 
-func TestTemporaryAuthLoginRejectsInvalidPassword(t *testing.T) {
-	t.Setenv("AUTH_REQUIRED", "false")
-	t.Setenv("TEMP_AUTH_ENABLED", "true")
-	t.Setenv("TEMP_AUTH_EMAIL", "admin@example.test")
-	t.Setenv("TEMP_AUTH_PASSWORD", "correct-password")
-	t.Setenv("WEB_ORIGIN", "http://localhost:3000")
-	router := temporaryAuthTestRouter()
-	response := temporaryAuthRequest(router, http.MethodPost, "/api/v1/auth/login", `{"email":"admin@example.test","password":"wrong-password"}`, "")
-	if response.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want %d", response.Code, http.StatusUnauthorized)
+func findCookie(cookies []*http.Cookie, name string) *http.Cookie {
+	for _, cookie := range cookies {
+		if cookie.Name == name {
+			return cookie
+		}
 	}
-	if response.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("Cache-Control = %q, want no-store", response.Header().Get("Cache-Control"))
+	return nil
+}
+
+func setupMockGoogleOAuth(t *testing.T, onToken func(url.Values) (int, map[string]any), onUserInfo func(string) (int, map[string]any)) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			if err := r.ParseForm(); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			status, payload := onToken(r.PostForm)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(payload)
+		case "/userinfo":
+			status, payload := onUserInfo(r.Header.Get("Authorization"))
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(payload)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	prevEndpoints := googleOAuthEndpointConfig
+	prevClient := googleAuthHTTPClient
+	googleOAuthEndpointConfig = googleOAuthEndpoints{
+		authURL:     "https://accounts.google.com/o/oauth2/v2/auth",
+		tokenURL:    server.URL + "/token",
+		userInfoURL: server.URL + "/userinfo",
 	}
-	if response.Header().Get("Set-Cookie") != "" {
-		t.Fatal("invalid credentials must not create a session cookie")
+	googleAuthHTTPClient = server.Client()
+	t.Cleanup(func() {
+		googleOAuthEndpointConfig = prevEndpoints
+		googleAuthHTTPClient = prevClient
+	})
+}
+
+func performGoogleLogin(t *testing.T, router http.Handler) (state string, codeChallenge string, stateCookie *http.Cookie) {
+	t.Helper()
+	resp := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/google/login", nil, "")
+	if resp.Code != http.StatusFound {
+		t.Fatalf("login redirect status = %d, want %d: %s", resp.Code, http.StatusFound, resp.Body.String())
+	}
+	location, err := url.Parse(resp.Header().Get("Location"))
+	if err != nil {
+		t.Fatalf("invalid redirect location %q: %v", resp.Header().Get("Location"), err)
+	}
+	q := location.Query()
+	state = q.Get("state")
+	codeChallenge = q.Get("code_challenge")
+	stateCookie = findCookie(resp.Result().Cookies(), googleOAuthStateCookie)
+	if state == "" || codeChallenge == "" || stateCookie == nil || stateCookie.Value != state {
+		t.Fatalf("missing oauth login state or cookie: state=%q cookie=%v", state, stateCookie)
+	}
+	return state, codeChallenge, stateCookie
+}
+
+func TestGoogleAuthRemovedPasswordLoginRoute(t *testing.T) {
+	configureGoogleAuthEnv(t)
+	router := googleAuthTestRouter()
+
+	unauthResp := googleAuthRequest(router, http.MethodPost, "/api/v1/auth/login", nil, "http://localhost:3000")
+	if unauthResp.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated POST /api/v1/auth/login status = %d, want %d", unauthResp.Code, http.StatusUnauthorized)
+	}
+
+	googleAuthState.Lock()
+	googleAuthState.sessions["active"] = googleSession{userID: "user@kku.ac.th", role: "ADMIN", expires: time.Now().Add(time.Hour)}
+	googleAuthState.Unlock()
+	authResp := googleAuthRequest(router, http.MethodPost, "/api/v1/auth/login", []*http.Cookie{{Name: googleSessionCookie, Value: "active"}}, "http://localhost:3000")
+	if authResp.Code != http.StatusNotFound {
+		t.Fatalf("authenticated POST /api/v1/auth/login status = %d, want %d", authResp.Code, http.StatusNotFound)
+	}
+
+	t.Setenv("GOOGLE_AUTH_ENABLED", "false")
+	devResp := googleAuthRequest(router, http.MethodPost, "/api/v1/auth/login", nil, "http://localhost:3000")
+	if devResp.Code != http.StatusNotFound {
+		t.Fatalf("dev-mode POST /api/v1/auth/login status = %d, want %d", devResp.Code, http.StatusNotFound)
 	}
 }
 
-func TestTemporaryAuthSessionLifecycleAndRole(t *testing.T) {
-	t.Setenv("AUTH_REQUIRED", "false")
-	t.Setenv("TEMP_AUTH_ENABLED", "true")
-	t.Setenv("TEMP_AUTH_EMAIL", "admin@example.test")
-	t.Setenv("TEMP_AUTH_PASSWORD", "correct-password")
-	t.Setenv("WEB_ORIGIN", "http://localhost:3000")
-	router := temporaryAuthTestRouter()
-	login := temporaryAuthRequest(router, http.MethodPost, "/api/v1/auth/login", `{"email":"admin@example.test","password":"correct-password"}`, "")
-	if login.Code != http.StatusOK {
-		t.Fatalf("login status = %d, want %d: %s", login.Code, http.StatusOK, login.Body.String())
+func TestGoogleAuthLoginRedirectsWithPKCEAndSingleDomainHint(t *testing.T) {
+	configureGoogleAuthEnv(t)
+	t.Setenv("GOOGLE_AUTH_ALLOWED_DOMAINS", "KKU.AC.TH")
+	router := googleAuthTestRouter()
+
+	resp := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/google/login", nil, "")
+	if resp.Code != http.StatusFound {
+		t.Fatalf("status = %d, want %d", resp.Code, http.StatusFound)
 	}
-	cookie := login.Result().Cookies()
-	if len(cookie) != 1 || cookie[0].Name != temporarySessionCookie || !cookie[0].HttpOnly || cookie[0].SameSite != http.SameSiteLaxMode {
-		t.Fatalf("login cookie = %#v, want HttpOnly SameSite=Lax session", cookie)
+	if resp.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", resp.Header().Get("Cache-Control"))
 	}
-	value := temporaryAuthRequest(router, http.MethodGet, "/api/v1/auth/session", "", cookie[0].Name+"="+cookie[0].Value)
-	if value.Code != http.StatusOK {
-		t.Fatalf("session status = %d, want %d", value.Code, http.StatusOK)
-	}
-	if value.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("session Cache-Control = %q, want no-store", value.Header().Get("Cache-Control"))
-	}
-	var session struct {
-		UserID string `json:"userId"`
-		Role   string `json:"role"`
-	}
-	if err := json.Unmarshal(value.Body.Bytes(), &session); err != nil {
+	location, err := url.Parse(resp.Header().Get("Location"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if session.UserID != "admin@example.test" || session.Role != "ADMIN" {
-		t.Fatalf("session = %#v, want configured identity with ADMIN role", session)
+	if location.Host != "accounts.google.com" || location.Path != "/o/oauth2/v2/auth" {
+		t.Fatalf("unexpected auth URL: %s", location.String())
 	}
-	protected := temporaryAuthRequest(router, http.MethodGet, "/protected", "", cookie[0].Name+"="+cookie[0].Value)
-	if protected.Code != http.StatusOK {
-		t.Fatalf("protected status = %d, want %d", protected.Code, http.StatusOK)
+	q := location.Query()
+	if q.Get("client_id") != "test-client-id" ||
+		q.Get("redirect_uri") != "http://localhost:3000/backend/api/v1/auth/google/callback" ||
+		q.Get("response_type") != "code" ||
+		q.Get("scope") != "openid email profile" ||
+		q.Get("code_challenge_method") != "S256" ||
+		q.Get("prompt") != "select_account" ||
+		q.Get("hd") != "kku.ac.th" {
+		t.Fatalf("unexpected auth query params: %v", q)
 	}
-	if protected.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("protected API Cache-Control = %q, want no-store", protected.Header().Get("Cache-Control"))
+	stateCookie := findCookie(resp.Result().Cookies(), googleOAuthStateCookie)
+	if stateCookie == nil || !stateCookie.HttpOnly || stateCookie.SameSite != http.SameSiteLaxMode || stateCookie.Value != q.Get("state") {
+		t.Fatalf("state cookie = %#v, want HttpOnly SameSite=Lax matching state", stateCookie)
 	}
-	logout := temporaryAuthRequest(router, http.MethodPost, "/api/v1/auth/logout", "", cookie[0].Name+"="+cookie[0].Value)
-	if logout.Code != http.StatusNoContent {
-		t.Fatalf("logout status = %d, want %d", logout.Code, http.StatusNoContent)
+
+	// Multiple domains must omit hd parameter.
+	t.Setenv("GOOGLE_AUTH_ALLOWED_DOMAINS", "kku.ac.th,kkumail.com")
+	respMulti := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/google/login", nil, "")
+	locMulti, _ := url.Parse(respMulti.Header().Get("Location"))
+	if locMulti.Query().Get("hd") != "" {
+		t.Fatalf("hd = %q, want empty when multiple domains configured", locMulti.Query().Get("hd"))
 	}
-	protected = temporaryAuthRequest(router, http.MethodGet, "/protected", "", cookie[0].Name+"="+cookie[0].Value)
-	if protected.Code != http.StatusUnauthorized {
-		t.Fatalf("revoked session status = %d, want %d", protected.Code, http.StatusUnauthorized)
+
+	// Missing credentials redirect back to login?error=not_configured.
+	t.Setenv("GOOGLE_AUTH_CLIENT_ID", "")
+	respUnconfigured := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/google/login", nil, "")
+	if respUnconfigured.Code != http.StatusFound || respUnconfigured.Header().Get("Location") != "http://localhost:3000/login?error=not_configured" {
+		t.Fatalf("unconfigured login redirect = %d %q", respUnconfigured.Code, respUnconfigured.Header().Get("Location"))
 	}
 }
 
-func TestTemporaryAuthIgnoresIdentityHeadersAndRequiresSession(t *testing.T) {
-	t.Setenv("AUTH_REQUIRED", "false")
-	t.Setenv("TEMP_AUTH_ENABLED", "true")
-	t.Setenv("TEMP_AUTH_EMAIL", "admin@example.test")
-	t.Setenv("TEMP_AUTH_PASSWORD", "correct-password")
-	t.Setenv("WEB_ORIGIN", "http://localhost:3000")
-	router := temporaryAuthTestRouter()
+func TestGoogleAuthFullLifecycleAndMeHandler(t *testing.T) {
+	configureGoogleAuthEnv(t)
+	var receivedChallenge string
+	setupMockGoogleOAuth(t, func(form url.Values) (int, map[string]any) {
+		if form.Get("code") != "auth-code-123" ||
+			form.Get("client_id") != "test-client-id" ||
+			form.Get("client_secret") != "test-client-secret" ||
+			form.Get("redirect_uri") != "http://localhost:3000/backend/api/v1/auth/google/callback" ||
+			form.Get("grant_type") != "authorization_code" {
+			t.Fatalf("unexpected token form: %v", form)
+		}
+		sum := sha256.Sum256([]byte(form.Get("code_verifier")))
+		gotChallenge := base64.RawURLEncoding.EncodeToString(sum[:])
+		if gotChallenge != receivedChallenge {
+			t.Fatalf("PKCE verifier mismatch: got challenge %q, want %q", gotChallenge, receivedChallenge)
+		}
+		return http.StatusOK, map[string]any{"access_token": "tok-123"}
+	}, func(authHeader string) (int, map[string]any) {
+		if authHeader != "Bearer tok-123" {
+			t.Fatalf("Authorization = %q, want Bearer tok-123", authHeader)
+		}
+		return http.StatusOK, map[string]any{
+			"sub":            "sub-1",
+			"email":          "Staff@Example.com",
+			"email_verified": true,
+			"name":           "สมชาย ใจดี",
+		}
+	})
+
+	router := googleAuthTestRouter()
+	state, challenge, stateCookie := performGoogleLogin(t, router)
+	receivedChallenge = challenge
+
+	callbackPath := "/api/v1/auth/google/callback?code=auth-code-123&state=" + url.QueryEscape(state)
+	callbackResp := googleAuthRequest(router, http.MethodGet, callbackPath, []*http.Cookie{stateCookie}, "")
+	if callbackResp.Code != http.StatusFound || callbackResp.Header().Get("Location") != "http://localhost:3000/" {
+		t.Fatalf("callback = %d %q, want 302 to http://localhost:3000/", callbackResp.Code, callbackResp.Header().Get("Location"))
+	}
+	cookies := callbackResp.Result().Cookies()
+	sessionCookie := findCookie(cookies, googleSessionCookie)
+	if sessionCookie == nil || !sessionCookie.HttpOnly || sessionCookie.SameSite != http.SameSiteLaxMode || sessionCookie.Value == "" {
+		t.Fatalf("session cookie = %#v, want HttpOnly SameSite=Lax cookie", sessionCookie)
+	}
+	clearedState := findCookie(cookies, googleOAuthStateCookie)
+	if clearedState == nil || clearedState.MaxAge >= 0 {
+		t.Fatalf("state cookie was not cleared: %#v", clearedState)
+	}
+
+	sessionResp := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/session", []*http.Cookie{sessionCookie}, "")
+	if sessionResp.Code != http.StatusOK {
+		t.Fatalf("session status = %d, want 200: %s", sessionResp.Code, sessionResp.Body.String())
+	}
+	if sessionResp.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("session Cache-Control = %q, want no-store", sessionResp.Header().Get("Cache-Control"))
+	}
+	var sessionBody struct {
+		Authenticated bool   `json:"authenticated"`
+		UserID        string `json:"userId"`
+		Role          string `json:"role"`
+		DisplayName   string `json:"displayName"`
+		Email         string `json:"email"`
+	}
+	if err := json.Unmarshal(sessionResp.Body.Bytes(), &sessionBody); err != nil {
+		t.Fatal(err)
+	}
+	if !sessionBody.Authenticated || sessionBody.UserID != "staff@example.com" || sessionBody.Role != "ADMIN" || sessionBody.DisplayName != "สมชาย ใจดี" || sessionBody.Email != "staff@example.com" {
+		t.Fatalf("session payload = %+v", sessionBody)
+	}
+
+	protectedResp := googleAuthRequest(router, http.MethodGet, "/protected", []*http.Cookie{sessionCookie}, "")
+	if protectedResp.Code != http.StatusOK || protectedResp.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("protected = %d Cache-Control=%q", protectedResp.Code, protectedResp.Header().Get("Cache-Control"))
+	}
+
+	meResp := googleAuthRequest(router, http.MethodGet, "/api/v1/me", []*http.Cookie{sessionCookie}, "")
+	if meResp.Code != http.StatusOK {
+		t.Fatalf("me status = %d: %s", meResp.Code, meResp.Body.String())
+	}
+	var mePayload struct {
+		Data meResponse `json:"data"`
+	}
+	if err := json.Unmarshal(meResp.Body.Bytes(), &mePayload); err != nil {
+		t.Fatal(err)
+	}
+	if mePayload.Data.AuthMode != "google" || mePayload.Data.DisplayName != "สมชาย ใจดี" || mePayload.Data.Email != "staff@example.com" || mePayload.Data.UserID != "staff@example.com" {
+		t.Fatalf("me response = %+v", mePayload.Data)
+	}
+
+	logoutResp := googleAuthRequest(router, http.MethodPost, "/api/v1/auth/logout", []*http.Cookie{sessionCookie}, "http://localhost:3000")
+	if logoutResp.Code != http.StatusNoContent {
+		t.Fatalf("logout status = %d, want 204", logoutResp.Code)
+	}
+	clearedSession := findCookie(logoutResp.Result().Cookies(), googleSessionCookie)
+	if clearedSession == nil || clearedSession.MaxAge >= 0 {
+		t.Fatalf("logout did not clear session cookie: %#v", clearedSession)
+	}
+
+	revokedResp := googleAuthRequest(router, http.MethodGet, "/protected", []*http.Cookie{sessionCookie}, "")
+	if revokedResp.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked session status = %d, want 401", revokedResp.Code)
+	}
+}
+
+func TestGoogleAuthCallbackValidationAndErrors(t *testing.T) {
+	configureGoogleAuthEnv(t)
+	verified := true
+	setupMockGoogleOAuth(t, func(url.Values) (int, map[string]any) {
+		return http.StatusOK, map[string]any{"access_token": "tok"}
+	}, func(string) (int, map[string]any) {
+		return http.StatusOK, map[string]any{
+			"sub":            "sub-1",
+			"email":          "user@kku.ac.th",
+			"email_verified": verified,
+			"name":           "User",
+		}
+	})
+	router := googleAuthTestRouter()
+
+	// Missing state cookie -> invalid_state.
+	state, _, stateCookie := performGoogleLogin(t, router)
+	resp := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/google/callback?code=abc&state="+url.QueryEscape(state), nil, "")
+	if resp.Code != http.StatusFound || resp.Header().Get("Location") != "http://localhost:3000/login?error=invalid_state" {
+		t.Fatalf("missing cookie redirect = %d %q", resp.Code, resp.Header().Get("Location"))
+	}
+
+	// Mismatched state cookie -> invalid_state.
+	state, _, stateCookie = performGoogleLogin(t, router)
+	resp = googleAuthRequest(router, http.MethodGet, "/api/v1/auth/google/callback?code=abc&state=wrong-state", []*http.Cookie{stateCookie}, "")
+	if resp.Code != http.StatusFound || resp.Header().Get("Location") != "http://localhost:3000/login?error=invalid_state" {
+		t.Fatalf("mismatched state redirect = %d %q", resp.Code, resp.Header().Get("Location"))
+	}
+
+	// State replay: first succeeds, second fails with invalid_state.
+	state, _, stateCookie = performGoogleLogin(t, router)
+	respFirst := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/google/callback?code=abc&state="+url.QueryEscape(state), []*http.Cookie{stateCookie}, "")
+	if respFirst.Code != http.StatusFound || respFirst.Header().Get("Location") != "http://localhost:3000/" {
+		t.Fatalf("first callback = %d %q", respFirst.Code, respFirst.Header().Get("Location"))
+	}
+	respReplay := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/google/callback?code=abc&state="+url.QueryEscape(state), []*http.Cookie{stateCookie}, "")
+	if respReplay.Code != http.StatusFound || respReplay.Header().Get("Location") != "http://localhost:3000/login?error=invalid_state" {
+		t.Fatalf("replay redirect = %d %q", respReplay.Code, respReplay.Header().Get("Location"))
+	}
+
+	// access_denied -> cancelled.
+	state, _, stateCookie = performGoogleLogin(t, router)
+	respDenied := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/google/callback?error=access_denied&state="+url.QueryEscape(state), []*http.Cookie{stateCookie}, "")
+	if respDenied.Code != http.StatusFound || respDenied.Header().Get("Location") != "http://localhost:3000/login?error=cancelled" {
+		t.Fatalf("access_denied redirect = %d %q", respDenied.Code, respDenied.Header().Get("Location"))
+	}
+
+	// Other oauth error -> oauth_failed.
+	respErr := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/google/callback?error=server_error", nil, "")
+	if respErr.Code != http.StatusFound || respErr.Header().Get("Location") != "http://localhost:3000/login?error=oauth_failed" {
+		t.Fatalf("server_error redirect = %d %q", respErr.Code, respErr.Header().Get("Location"))
+	}
+
+	// Unverified email -> unverified_email and no session cookie.
+	verified = false
+	state, _, stateCookie = performGoogleLogin(t, router)
+	respUnverified := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/google/callback?code=abc&state="+url.QueryEscape(state), []*http.Cookie{stateCookie}, "")
+	if respUnverified.Code != http.StatusFound || respUnverified.Header().Get("Location") != "http://localhost:3000/login?error=unverified_email" {
+		t.Fatalf("unverified redirect = %d %q", respUnverified.Code, respUnverified.Header().Get("Location"))
+	}
+	if findCookie(respUnverified.Result().Cookies(), googleSessionCookie) != nil {
+		t.Fatal("unverified email must not issue a session cookie")
+	}
+}
+
+func TestGoogleAuthAllowlistAndRoles(t *testing.T) {
+	configureGoogleAuthEnv(t)
+	currentEmail := "anyone@gmail.com"
+	setupMockGoogleOAuth(t, func(url.Values) (int, map[string]any) {
+		return http.StatusOK, map[string]any{"access_token": "tok"}
+	}, func(string) (int, map[string]any) {
+		return http.StatusOK, map[string]any{
+			"sub":            "sub-1",
+			"email":          currentEmail,
+			"email_verified": true,
+			"name":           "Tester",
+		}
+	})
+	router := googleAuthTestRouter()
+
+	callbackWithEmail := func(email string) *httptest.ResponseRecorder {
+		currentEmail = email
+		state, _, stateCookie := performGoogleLogin(t, router)
+		return googleAuthRequest(router, http.MethodGet, "/api/v1/auth/google/callback?code=abc&state="+url.QueryEscape(state), []*http.Cookie{stateCookie}, "")
+	}
+	sessionRole := func(resp *httptest.ResponseRecorder) string {
+		cookie := findCookie(resp.Result().Cookies(), googleSessionCookie)
+		if cookie == nil {
+			t.Fatalf("expected session cookie for %s", currentEmail)
+		}
+		sResp := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/session", []*http.Cookie{cookie}, "")
+		var payload struct {
+			Role string `json:"role"`
+		}
+		_ = json.Unmarshal(sResp.Body.Bytes(), &payload)
+		return payload.Role
+	}
+
+	// Open by default when allowlists are empty -> any verified Google account gets ADMIN.
+	resp := callbackWithEmail("anyone@gmail.com")
+	if resp.Header().Get("Location") != "http://localhost:3000/" || sessionRole(resp) != "ADMIN" {
+		t.Fatalf("open default failed: location=%q", resp.Header().Get("Location"))
+	}
+
+	// Domain allowlist blocks gmail, permits kku.ac.th and explicit email exception.
+	t.Setenv("GOOGLE_AUTH_ALLOWED_DOMAINS", "kku.ac.th,kkumail.com")
+	t.Setenv("GOOGLE_AUTH_ALLOWED_EMAILS", "guest@gmail.com")
+	respBlocked := callbackWithEmail("stranger@gmail.com")
+	if respBlocked.Header().Get("Location") != "http://localhost:3000/login?error=domain_not_allowed" {
+		t.Fatalf("disallowed domain redirect = %q", respBlocked.Header().Get("Location"))
+	}
+	if findCookie(respBlocked.Result().Cookies(), googleSessionCookie) != nil {
+		t.Fatal("disallowed domain must not set session cookie")
+	}
+
+	respGuest := callbackWithEmail("guest@gmail.com")
+	if respGuest.Header().Get("Location") != "http://localhost:3000/" {
+		t.Fatalf("allowed email redirect = %q", respGuest.Header().Get("Location"))
+	}
+
+	// Role mapping with admin/staff lists.
+	t.Setenv("GOOGLE_AUTH_ADMIN_EMAILS", "admin@kku.ac.th")
+	t.Setenv("GOOGLE_AUTH_STAFF_EMAILS", "staff@kku.ac.th")
+	if role := sessionRole(callbackWithEmail("admin@kku.ac.th")); role != "ADMIN" {
+		t.Fatalf("admin role = %q, want ADMIN", role)
+	}
+	if role := sessionRole(callbackWithEmail("staff@kku.ac.th")); role != "STAFF" {
+		t.Fatalf("staff role = %q, want STAFF", role)
+	}
+	if role := sessionRole(callbackWithEmail("member@kku.ac.th")); role != "VIEWER" {
+		t.Fatalf("default role with lists = %q, want VIEWER", role)
+	}
+
+	t.Setenv("GOOGLE_AUTH_DEFAULT_ROLE", "STAFF")
+	if role := sessionRole(callbackWithEmail("member@kkumail.com")); role != "STAFF" {
+		t.Fatalf("configured default role = %q, want STAFF", role)
+	}
+}
+
+func TestGoogleAuthIgnoresIdentityHeadersAndRequiresSession(t *testing.T) {
+	configureGoogleAuthEnv(t)
+	router := googleAuthTestRouter()
 	request := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	request.Header.Set("X-Auth-Request-User", "attacker@example.test")
 	request.Header.Set("X-Auth-Request-Role", "ADMIN")
@@ -143,123 +474,101 @@ func TestTemporaryAuthIgnoresIdentityHeadersAndRequiresSession(t *testing.T) {
 	}
 }
 
-func TestTemporaryAuthMutationsRequireConfiguredOrigin(t *testing.T) {
-	t.Setenv("AUTH_REQUIRED", "false")
-	t.Setenv("TEMP_AUTH_ENABLED", "true")
-	t.Setenv("TEMP_AUTH_EMAIL", "admin@example.test")
-	t.Setenv("TEMP_AUTH_PASSWORD", "correct-password")
-	t.Setenv("WEB_ORIGIN", "https://docflow.example.test")
-	router := temporaryAuthTestRouter()
-	response := temporaryAuthRequest(router, http.MethodPost, "/api/v1/auth/login", `{"email":"admin@example.test","password":"correct-password"}`, "")
-	if response.Code != http.StatusForbidden {
-		t.Fatalf("cross-origin status = %d, want %d", response.Code, http.StatusForbidden)
+func TestGoogleAuthRejectsCrossOriginMutations(t *testing.T) {
+	configureGoogleAuthEnv(t)
+	router := googleAuthTestRouter()
+
+	googleAuthState.Lock()
+	googleAuthState.sessions["valid-token"] = googleSession{
+		userID:  "user@kku.ac.th",
+		role:    "ADMIN",
+		expires: time.Now().Add(time.Hour),
+	}
+	googleAuthState.Unlock()
+	cookie := &http.Cookie{Name: googleSessionCookie, Value: "valid-token"}
+
+	resp := googleAuthRequest(router, http.MethodPost, "/protected", []*http.Cookie{cookie}, "https://attacker.example.test")
+	if resp.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin mutation status = %d, want 403", resp.Code)
+	}
+
+	logoutResp := googleAuthRequest(router, http.MethodPost, "/api/v1/auth/logout", []*http.Cookie{cookie}, "https://attacker.example.test")
+	if logoutResp.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin logout status = %d, want 403", logoutResp.Code)
 	}
 }
 
-func TestTemporaryAuthConfigurationFailureBlocksProtectedHandler(t *testing.T) {
-	t.Setenv("AUTH_REQUIRED", "false")
-	t.Setenv("TEMP_AUTH_ENABLED", "true")
-	t.Setenv("TEMP_AUTH_EMAIL", "")
-	t.Setenv("TEMP_AUTH_PASSWORD", "")
-	t.Setenv("WEB_ORIGIN", "http://localhost:3000")
-	router := temporaryAuthTestRouter()
-	response := temporaryAuthRequest(router, http.MethodGet, "/protected", "", "")
-	if response.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want %d", response.Code, http.StatusServiceUnavailable)
+func TestGoogleAuthConfigurationFailureBlocksProtectedHandler(t *testing.T) {
+	configureGoogleAuthEnv(t)
+	t.Setenv("GOOGLE_AUTH_CLIENT_ID", "")
+	t.Setenv("GOOGLE_AUTH_CLIENT_SECRET", "")
+	router := googleAuthTestRouter()
+
+	protected := googleAuthRequest(router, http.MethodGet, "/protected", nil, "")
+	if protected.Code != http.StatusServiceUnavailable {
+		t.Fatalf("protected status = %d, want 503", protected.Code)
+	}
+	session := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/session", nil, "")
+	if session.Code != http.StatusServiceUnavailable {
+		t.Fatalf("session status = %d, want 503", session.Code)
 	}
 }
 
-func TestTemporaryAuthKeepsHealthCheckPublic(t *testing.T) {
-	t.Setenv("AUTH_REQUIRED", "false")
-	t.Setenv("TEMP_AUTH_ENABLED", "true")
-	t.Setenv("TEMP_AUTH_EMAIL", "admin@example.test")
-	t.Setenv("TEMP_AUTH_PASSWORD", "correct-password")
-	t.Setenv("WEB_ORIGIN", "http://localhost:3000")
-	router := temporaryAuthTestRouter()
-	response := temporaryAuthRequest(router, http.MethodGet, "/health", "", "")
+func TestGoogleAuthKeepsHealthCheckPublic(t *testing.T) {
+	configureGoogleAuthEnv(t)
+	router := googleAuthTestRouter()
+	response := googleAuthRequest(router, http.MethodGet, "/health", nil, "")
 	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+		t.Fatalf("health status = %d, want 200", response.Code)
 	}
 }
 
-func TestTemporaryAuthRejectsExpiredSession(t *testing.T) {
-	t.Setenv("AUTH_REQUIRED", "false")
-	t.Setenv("TEMP_AUTH_ENABLED", "true")
-	t.Setenv("TEMP_AUTH_EMAIL", "admin@example.test")
-	t.Setenv("TEMP_AUTH_PASSWORD", "correct-password")
-	t.Setenv("WEB_ORIGIN", "http://localhost:3000")
-	router := temporaryAuthTestRouter()
-	temporaryAuthState.Lock()
-	temporaryAuthState.sessions["expired"] = temporarySession{userID: "admin@example.test", role: "ADMIN", expires: time.Now().Add(-time.Second)}
-	temporaryAuthState.Unlock()
-	response := temporaryAuthRequest(router, http.MethodGet, "/protected", "", temporarySessionCookie+"=expired")
-	if response.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want %d", response.Code, http.StatusUnauthorized)
+func TestGoogleAuthRejectsExpiredSession(t *testing.T) {
+	configureGoogleAuthEnv(t)
+	router := googleAuthTestRouter()
+
+	googleAuthState.Lock()
+	googleAuthState.sessions["expired"] = googleSession{
+		userID:  "user@kku.ac.th",
+		role:    "ADMIN",
+		expires: time.Now().Add(-time.Second),
 	}
-	temporaryAuthState.Lock()
-	_, exists := temporaryAuthState.sessions["expired"]
-	temporaryAuthState.Unlock()
+	googleAuthState.Unlock()
+
+	resp := googleAuthRequest(router, http.MethodGet, "/protected", []*http.Cookie{{Name: googleSessionCookie, Value: "expired"}}, "")
+	if resp.Code != http.StatusUnauthorized {
+		t.Fatalf("expired session status = %d, want 401", resp.Code)
+	}
+	googleAuthState.Lock()
+	_, exists := googleAuthState.sessions["expired"]
+	googleAuthState.Unlock()
 	if exists {
-		t.Fatal("expired session should be removed")
+		t.Fatal("expired session should be pruned")
 	}
 }
 
-func TestTemporaryAuthRejectsCrossOriginAuthenticatedMutation(t *testing.T) {
-	t.Setenv("AUTH_REQUIRED", "false")
-	t.Setenv("TEMP_AUTH_ENABLED", "true")
-	t.Setenv("TEMP_AUTH_EMAIL", "admin@example.test")
-	t.Setenv("TEMP_AUTH_PASSWORD", "correct-password")
-	t.Setenv("WEB_ORIGIN", "http://localhost:3000")
-	router := temporaryAuthTestRouter()
-	login := temporaryAuthRequest(router, http.MethodPost, "/api/v1/auth/login", `{"email":"admin@example.test","password":"correct-password"}`, "")
-	cookie := login.Result().Cookies()[0]
-	request := httptest.NewRequest(http.MethodPost, "/protected", nil)
-	request.Header.Set("Cookie", temporarySessionCookie+"="+cookie.Value)
-	request.Header.Set("Origin", "https://attacker.example.test")
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, request)
-	if response.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want %d", response.Code, http.StatusForbidden)
-	}
-}
-
-func TestTemporaryAuthRateLimitsLoginByRemoteAddress(t *testing.T) {
-	t.Setenv("AUTH_REQUIRED", "false")
-	t.Setenv("TEMP_AUTH_ENABLED", "true")
-	t.Setenv("TEMP_AUTH_EMAIL", "admin@example.test")
-	t.Setenv("TEMP_AUTH_PASSWORD", "correct-password")
-	t.Setenv("WEB_ORIGIN", "http://localhost:3000")
-	router := temporaryAuthTestRouter()
-	for attempt := 1; attempt <= temporaryLoginLimit; attempt++ {
-		response := temporaryAuthRequest(router, http.MethodPost, "/api/v1/auth/login", `{"email":"admin@example.test","password":"wrong"}`, "")
-		if response.Code != http.StatusUnauthorized {
-			t.Fatalf("attempt %d status = %d, want %d", attempt, response.Code, http.StatusUnauthorized)
-		}
-	}
-	response := temporaryAuthRequest(router, http.MethodPost, "/api/v1/auth/login", `{"email":"admin@example.test","password":"wrong"}`, "")
-	if response.Code != http.StatusTooManyRequests {
-		t.Fatalf("status = %d, want %d", response.Code, http.StatusTooManyRequests)
-	}
-}
-
-func TestRequiredSSOTakesPrecedenceOverTemporaryAuth(t *testing.T) {
+func TestRequiredSSOTakesPrecedenceOverGoogleAuth(t *testing.T) {
+	configureGoogleAuthEnv(t)
 	t.Setenv("AUTH_REQUIRED", "true")
-	t.Setenv("TEMP_AUTH_ENABLED", "true")
-	t.Setenv("TEMP_AUTH_EMAIL", "admin@example.test")
-	t.Setenv("TEMP_AUTH_PASSWORD", "correct-password")
-	router := temporaryAuthTestRouter()
-	response := temporaryAuthRequest(router, http.MethodGet, "/protected", "", "")
-	if response.Code != http.StatusUnauthorized {
-		t.Fatalf("protected status = %d, want %d", response.Code, http.StatusUnauthorized)
+	router := googleAuthTestRouter()
+
+	protected := googleAuthRequest(router, http.MethodGet, "/protected", nil, "")
+	if protected.Code != http.StatusUnauthorized {
+		t.Fatalf("protected status = %d, want 401", protected.Code)
 	}
-	response = temporaryAuthRequest(router, http.MethodGet, "/api/v1/auth/session", "", "")
-	if response.Code != http.StatusNotFound {
-		t.Fatalf("temporary session endpoint status = %d, want %d", response.Code, http.StatusNotFound)
+	session := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/session", nil, "")
+	if session.Code != http.StatusNotFound {
+		t.Fatalf("session endpoint status = %d, want 404", session.Code)
+	}
+	login := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/google/login", nil, "")
+	if login.Code != http.StatusNotFound {
+		t.Fatalf("google login endpoint status = %d, want 404", login.Code)
 	}
 }
 
 func TestAuthMiddlewareAllowsLocalAdminForDevelopment(t *testing.T) {
 	t.Setenv("AUTH_REQUIRED", "false")
+	t.Setenv("GOOGLE_AUTH_ENABLED", "false")
 	router := gin.New()
 	router.Use(authMiddleware(), requireRole("ADMIN", "STAFF"))
 	router.GET("/", func(c *gin.Context) { c.Status(http.StatusOK) })
@@ -290,6 +599,7 @@ func TestAuthMiddlewareViewerCannotWrite(t *testing.T) {
 
 func TestAuthMiddlewareUsesConfiguredLocalUser(t *testing.T) {
 	t.Setenv("AUTH_REQUIRED", "false")
+	t.Setenv("GOOGLE_AUTH_ENABLED", "false")
 	t.Setenv("AUTH_LOCAL_USER", "kittayot.m")
 	router := gin.New()
 	router.Use(authMiddleware())

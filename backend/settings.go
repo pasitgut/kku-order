@@ -366,6 +366,8 @@ type SystemSettings struct {
 	SMTPConfigured                   bool   `json:"smtpConfigured"`
 	ImportDir                        string `json:"importDir"`
 	AuthRequired                     bool   `json:"authRequired"`
+	GoogleAuthEnabled                bool   `json:"googleAuthEnabled"`
+	GoogleAuthConfigured             bool   `json:"googleAuthConfigured"`
 	GoogleDriveCredentialsConfigured bool   `json:"googleDriveCredentialsConfigured"`
 	GoogleDriveAccountEmail          string `json:"googleDriveAccountEmail"`
 	GoogleDriveFolderConfigured      bool   `json:"googleDriveFolderConfigured"`
@@ -382,6 +384,7 @@ func hostOnly(raw string) string {
 func currentSystemSettings() SystemSettings {
 	externalURL := getenv("EXTERNAL_USERS_URL", getenv("EXTERNAL_USERS_BASE_URL", defaultExternalUsersURL))
 	smtpHost := strings.TrimSpace(os.Getenv("SMTP_HOST"))
+	_, _, _, googleAuthOK := googleAuthConfig()
 	return SystemSettings{
 		UserSyncCron:                     getenv("USER_SYNC_CRON", "0 5 * * *"),
 		UserSyncTimezone:                 getenv("USER_SYNC_TZ", "Asia/Bangkok"),
@@ -394,6 +397,8 @@ func currentSystemSettings() SystemSettings {
 		SMTPConfigured:                   smtpHost != "",
 		ImportDir:                        getenv("IMPORT_DIR", "./incoming"),
 		AuthRequired:                     authRequired(),
+		GoogleAuthEnabled:                googleAuthEnabled(),
+		GoogleAuthConfigured:             googleAuthEnabled() && googleAuthOK,
 		GoogleDriveCredentialsConfigured: googleDriveCredentialsConfigured(),
 		GoogleDriveAccountEmail:          googleDriveAccountEmail(),
 		GoogleDriveFolderConfigured:      strings.TrimSpace(os.Getenv("GOOGLE_DRIVE_FOLDER_ID")) != "",
