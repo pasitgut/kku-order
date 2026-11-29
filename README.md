@@ -88,6 +88,14 @@ FLUSH PRIVILEGES;
 
 สำหรับ production ให้ตั้ง `AUTH_REQUIRED=true` และให้ reverse proxy/SSO ของมหาวิทยาลัยส่ง header `X-Auth-Request-User` กับ `X-Auth-Request-Role` หลังตรวจสอบตัวตนแล้ว โดย role ที่เขียนข้อมูลได้คือ `ADMIN` หรือ `STAFF`; ผู้ใช้ที่ไม่ได้ระบุ role จะถูกปฏิบัติเป็น `VIEWER` เมื่อเปิด auth แบบบังคับ (กำหนด `AUTH_DEFAULT_ROLE=VIEWER` ได้อย่างชัดเจน)
 
+### บัญชีชั่วคราวก่อนเชื่อม SSO
+
+ตั้ง `TEMP_AUTH_ENABLED=true`, `AUTH_REQUIRED=false`, `TEMP_AUTH_EMAIL`, `TEMP_AUTH_PASSWORD` และ `WEB_ORIGIN` ใน `.env.local` สำหรับรันบนเครื่อง หรือใน environment ของ Docker Compose/Podman Compose แล้วเริ่มบริการใหม่ สำหรับ Docker Compose ที่อ่านค่าจาก `.env.local` ใช้ `docker compose --env-file .env.local up -d --build`
+
+ตั้ง `WEB_ORIGIN` ให้ตรงกับ URL ที่ผู้ใช้เปิดเว็บ รวมโปรโตคอล ชื่อโฮสต์ และพอร์ตถ้ามี ใช้ HTTPS ยกเว้นตอนพัฒนาผ่าน `localhost` หรือ loopback ใช้รหัสผ่านสุ่มและเก็บเป็นค่าฝั่งเซิร์ฟเวอร์
+
+บัญชีมีสิทธิ์ `ADMIN` เซสชันมีอายุ 12 ชั่วโมงและเก็บในหน่วยความจำของ API process เดียว การรีสตาร์ต API จะออกจากระบบทุกคน เมื่อเชื่อม SSO ให้ตั้ง `AUTH_REQUIRED=true`, ปิด `TEMP_AUTH_ENABLED` และกำหนด header ที่ trusted proxy ส่งมา หากเปิดทั้งสองโหมด ระบบเลือก SSO
+
 ไม่ควรใช้ `go run main.go` เพราะคำสั่งนี้จะ compile เฉพาะ `main.go` และจะมองไม่เห็นฟังก์ชันที่อยู่ในไฟล์ `sync.go` เช่น `NewUserSyncService` และ `userSyncHandler`
 
 หลังจากเริ่มแล้ว

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -15,6 +16,35 @@ const (
 
 func authMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if temporaryAuthEndpoint(c.Request.URL.Path) {
+			c.Next()
+			return
+		}
+		if temporaryAuthEnabled() {
+			c.Header("Cache-Control", "no-store")
+			c.Header("Pragma", "no-cache")
+			if c.Request.URL.Path == "/health" {
+				c.Next()
+				return
+			}
+			if _, _, ok := temporaryConfig(c); !ok {
+				return
+			}
+			session, ok := temporarySessionForToken(cookieToken(c), time.Now())
+			if !ok {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "กรุณาเข้าสู่ระบบ"})
+				return
+			}
+			if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead && c.Request.Method != http.MethodOptions && !temporaryOriginAllowed(c) {
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "คำขอไม่ตรงกับเว็บไซต์ที่อนุญาต"})
+				return
+			}
+			c.Set(authUserKey, session.userID)
+			c.Set(authRoleKey, session.role)
+			c.Set(temporaryUserKey, true)
+			c.Next()
+			return
+		}
 		userHeader := getenv("AUTH_USER_HEADER", "X-Auth-Request-User")
 		roleHeader := getenv("AUTH_ROLE_HEADER", "X-Auth-Request-Role")
 		userID := strings.TrimSpace(c.GetHeader(userHeader))

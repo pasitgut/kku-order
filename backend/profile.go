@@ -41,6 +41,7 @@ type meResponse struct {
 	DirectoryUserID *uint  `json:"directoryUserId,omitempty"`
 	HasPhoto        bool   `json:"hasPhoto"`
 	PhotoVersion    int64  `json:"photoVersion"`
+	AuthMode        string `json:"authMode,omitempty"`
 }
 
 type activityStats struct {
@@ -186,6 +187,9 @@ func meHandler(db *gorm.DB) gin.HandlerFunc {
 		userID := currentUserID(c)
 		role, _ := c.Get(authRoleKey)
 		response := meResponse{UserID: userID, Role: fmt.Sprint(role), DisplayName: userID}
+		if temporary, _ := c.Get(temporaryUserKey); temporary == true {
+			response.AuthMode = "temporary"
+		}
 
 		// SSO sends an account ID; the directory tells us the person's name.
 		if user, found := loadDirectoryUserForAccount(db, userID); found {

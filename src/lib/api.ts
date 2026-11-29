@@ -578,6 +578,7 @@ export type Me = {
   directoryUserId?: number;
   hasPhoto: boolean;
   photoVersion: number;
+  authMode?: "temporary";
 };
 
 export type MyActivity = {
