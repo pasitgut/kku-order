@@ -211,11 +211,44 @@ func TestGoogleAuthLoginRedirectsWithPKCEAndSingleDomainHint(t *testing.T) {
 		t.Fatalf("hd = %q, want empty when multiple domains configured", locMulti.Query().Get("hd"))
 	}
 
-	// Missing credentials redirect back to login?error=not_configured.
+	// Partial credentials (client ID empty, secret set) redirect back to login?error=not_configured.
 	t.Setenv("GOOGLE_AUTH_CLIENT_ID", "")
 	respUnconfigured := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/google/login", nil, "")
 	if respUnconfigured.Code != http.StatusFound || respUnconfigured.Header().Get("Location") != "http://localhost:3000/login?error=not_configured" {
 		t.Fatalf("unconfigured login redirect = %d %q", respUnconfigured.Code, respUnconfigured.Header().Get("Location"))
+	}
+}
+
+func TestGoogleAuthTestLoginWhenCredentialsUnset(t *testing.T) {
+	configureGoogleAuthEnv(t)
+	t.Setenv("GOOGLE_AUTH_CLIENT_ID", "")
+	t.Setenv("GOOGLE_AUTH_CLIENT_SECRET", "")
+	router := googleAuthTestRouter()
+
+	unauthSession := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/session", nil, "")
+	if unauthSession.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated test-mode session status = %d, want 401", unauthSession.Code)
+	}
+	var unauthPayload struct {
+		Authenticated bool `json:"authenticated"`
+		TestMode      bool `json:"testMode"`
+	}
+	if err := json.Unmarshal(unauthSession.Body.Bytes(), &unauthPayload); err != nil || unauthPayload.Authenticated || !unauthPayload.TestMode {
+		t.Fatalf("unauth session payload = %+v, err=%v", unauthPayload, err)
+	}
+
+	loginResp := googleAuthRequest(router, http.MethodGet, "/api/v1/auth/google/login", nil, "")
+	if loginResp.Code != http.StatusFound || loginResp.Header().Get("Location") != "http://localhost:3000/" {
+		t.Fatalf("test login = %d %q, want 302 to http://localhost:3000/", loginResp.Code, loginResp.Header().Get("Location"))
+	}
+	sessionCookie := findCookie(loginResp.Result().Cookies(), googleSessionCookie)
+	if sessionCookie == nil || !sessionCookie.HttpOnly {
+		t.Fatalf("expected session cookie from test login, got %#v", sessionCookie)
+	}
+
+	protectedResp := googleAuthRequest(router, http.MethodGet, "/protected", []*http.Cookie{sessionCookie}, "")
+	if protectedResp.Code != http.StatusOK {
+		t.Fatalf("protected status with test session = %d, want 200", protectedResp.Code)
 	}
 }
 
@@ -500,7 +533,7 @@ func TestGoogleAuthRejectsCrossOriginMutations(t *testing.T) {
 
 func TestGoogleAuthConfigurationFailureBlocksProtectedHandler(t *testing.T) {
 	configureGoogleAuthEnv(t)
-	t.Setenv("GOOGLE_AUTH_CLIENT_ID", "")
+	t.Setenv("GOOGLE_AUTH_CLIENT_ID", "only-client-id")
 	t.Setenv("GOOGLE_AUTH_CLIENT_SECRET", "")
 	router := googleAuthTestRouter()
 

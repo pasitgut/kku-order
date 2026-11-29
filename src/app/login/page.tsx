@@ -4,12 +4,25 @@ import { googleAuthErrorMessage } from "@/lib/auth-errors";
 import { GoogleSignInButton } from "./google-sign-in-button";
 import styles from "./login.module.css";
 
+async function isGoogleTestLoginMode() {
+  try {
+    const response = await fetch(new URL("/api/v1/auth/session", process.env.BACKEND_INTERNAL_URL ?? "http://localhost:8080"), {
+      cache: "no-store",
+      signal: AbortSignal.timeout(1500),
+    });
+    const body = (await response.json()) as { testMode?: boolean };
+    return Boolean(body.testMode);
+  } catch {
+    return false;
+  }
+}
+
 export default async function LoginPage({
   searchParams,
 }: {
   searchParams: Promise<{ error?: string | string[] }>;
 }) {
-  const params = await searchParams;
+  const [params, testMode] = await Promise.all([searchParams, isGoogleTestLoginMode()]);
   const errorCode = Array.isArray(params.error) ? params.error[0] : params.error;
   const errorMessage = googleAuthErrorMessage(errorCode);
 
@@ -61,7 +74,7 @@ export default async function LoginPage({
               {errorMessage}
             </p>
           )}
-          <GoogleSignInButton />
+          <GoogleSignInButton testMode={testMode} />
           <p className={styles.cardFootnote}>
             ระบบจะนำไปยังหน้ายืนยันตัวตนของ Google เพื่อเลือกบัญชีผู้ใช้งาน หากติดปัญหาการเข้าใช้งาน กรุณาติดต่อผู้ดูแลระบบของวิทยาลัย
           </p>

@@ -29,7 +29,7 @@ func authMiddleware() gin.HandlerFunc {
 				c.Next()
 				return
 			}
-			if _, _, _, ok := googleConfigCheck(c); !ok {
+			if !googleSessionConfigCheck(c) {
 				return
 			}
 			session, ok := googleSessionForToken(namedCookie(c, googleSessionCookie), time.Now())

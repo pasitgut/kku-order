@@ -198,6 +198,28 @@
   opacity: .72;
 }
 
+.testLoginButton {
+  display: flex;
+  min-height: 2.75rem;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  padding: .55rem 1rem;
+  border: 1px dashed #7ea8cc;
+  border-radius: .5rem;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: .85rem;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.testLoginButton:hover {
+  background: #d6e9f8;
+  border-color: var(--accent);
+}
+
 .cardFootnote {
   margin: 1.5rem 0 0;
   padding-top: 1.15rem;

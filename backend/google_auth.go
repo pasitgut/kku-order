@@ -162,14 +162,21 @@ func googleAuthConfig() (clientID, clientSecret, redirectURI string, ok bool) {
 	return clientID, clientSecret, redirectURI, true
 }
 
-func googleConfigCheck(c *gin.Context) (string, string, string, bool) {
-	clientID, clientSecret, redirectURI, ok := googleAuthConfig()
-	if !ok {
+func googleTestLoginEnabled() bool {
+	return googleAuthEnabled() &&
+		googleOriginConfigured() &&
+		strings.TrimSpace(getenv("GOOGLE_AUTH_CLIENT_ID", "")) == "" &&
+		strings.TrimSpace(getenv("GOOGLE_AUTH_CLIENT_SECRET", "")) == ""
+}
+
+func googleSessionConfigCheck(c *gin.Context) bool {
+	_, _, _, ok := googleAuthConfig()
+	if !ok && !googleTestLoginEnabled() {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "ยังไม่ได้ตั้งค่าระบบเข้าสู่ระบบด้วย Google"})
 		c.Abort()
-		return "", "", "", false
+		return false
 	}
-	return clientID, clientSecret, redirectURI, true
+	return true
 }
 
 func parseCSVList(raw string) []string {
@@ -349,6 +356,38 @@ func googleLoginHandler(c *gin.Context) {
 	googleNoStore(c)
 	if !googleAuthEnabled() {
 		c.JSON(http.StatusNotFound, gin.H{"error": "ไม่พบเส้นทาง"})
+		return
+	}
+	if googleTestLoginEnabled() {
+		webOrigin, originOK := googleWebOrigin()
+		if !originOK {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "ยังไม่ได้ตั้งค่าระบบเข้าสู่ระบบด้วย Google"})
+			return
+		}
+		sessionToken, err := randomBase64Token()
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "ระบบไม่สามารถเริ่มการยืนยันตัวตนได้"})
+			return
+		}
+		now := time.Now()
+		email := "admin@kku.ac.th"
+		role := googleRoleForEmail(email)
+		googleAuthState.Lock()
+		for existing, session := range googleAuthState.sessions {
+			if !session.expires.After(now) {
+				delete(googleAuthState.sessions, existing)
+			}
+		}
+		googleAuthState.sessions[sessionToken] = googleSession{
+			userID:      email,
+			role:        role,
+			displayName: "ผู้ดูแลระบบ (โหมดทดสอบ)",
+			email:       email,
+			expires:     now.Add(googleSessionTTL),
+		}
+		googleAuthState.Unlock()
+		setGoogleCookie(c, googleSessionCookie, sessionToken, now.Add(googleSessionTTL), int(googleSessionTTL.Seconds()))
+		c.Redirect(http.StatusFound, webOrigin+"/")
 		return
 	}
 	clientID, _, redirectURI, ok := googleAuthConfig()
@@ -567,12 +606,13 @@ func googleSessionHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "ไม่พบเส้นทาง"})
 		return
 	}
-	if _, _, _, ok := googleConfigCheck(c); !ok {
+	if !googleSessionConfigCheck(c) {
 		return
 	}
+	testMode := googleTestLoginEnabled()
 	session, ok := googleSessionForToken(namedCookie(c, googleSessionCookie), time.Now())
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"authenticated": false})
+		c.JSON(http.StatusUnauthorized, gin.H{"authenticated": false, "testMode": testMode})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -581,6 +621,7 @@ func googleSessionHandler(c *gin.Context) {
 		"role":          session.role,
 		"displayName":   session.displayName,
 		"email":         session.email,
+		"testMode":      testMode,
 	})
 }
 

@@ -73,6 +73,7 @@ services:
       - mysql
     networks:
       - docflow-internal
+      - docflow-ocr
 
   web:
     image: docflow-web:${IMAGE_TAG:?IMAGE_TAG is required}
@@ -99,5 +100,8 @@ volumes:
 networks:
   docflow-internal:
     name: docflow-internal
+  docflow-ocr:
+    external: true
+    name: docflow-ocr
   proxy-net:
     external: true
