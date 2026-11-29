@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -457,11 +458,27 @@ func newAPIRouter(deps apiRouteDeps) *gin.Engine {
 }
 
 func main() {
+	checkDB := flag.Bool("check-db", false, "Check database connectivity without starting the API or running migrations")
+	flag.Parse()
 	logger := log.New(os.Stdout, "[docflow] ", log.LstdFlags|log.LUTC)
 	if err := loadLocalEnvironment(); err != nil {
+		if *checkDB {
+			fmt.Fprintln(os.Stderr, "DATABASE_ERROR: could not load .env.local; check its format and permissions")
+			os.Exit(1)
+		}
 		logger.Printf("local environment file could not be loaded: %v", err)
 	}
 	dsn := getenv("DB_DSN", "docflow:docflow@tcp(localhost:3307)/docflow?charset=utf8mb4&parseTime=True&loc=Local")
+	if *checkDB {
+		// Keep driver diagnostics from exposing connection details in the readiness output.
+		mysqldriver.SetLogger(log.New(io.Discard, "", 0))
+		if err := checkDatabase(dsn); err != nil {
+			fmt.Fprintln(os.Stderr, "DATABASE_ERROR:", err)
+			os.Exit(1)
+		}
+		fmt.Println("DATABASE_OK")
+		return
+	}
 	logger.Printf("database target: %s", redactDSN(dsn))
 	var db *gorm.DB
 	var err error

@@ -32,6 +32,55 @@ npm run dev
 
 เปิด `http://localhost:3000`
 
+## รันบน Windows VM ด้วย PowerShell
+
+คู่มือสคริปต์ทั้งหมดอยู่ใน [scripts/README.md](scripts/README.md) บน Windows ให้ดับเบิลคลิกไฟล์ `.cmd` ชื่อเดียวกับ `.ps1` เพื่อให้หน้าต่างค้างหลังทำงานสำเร็จหรือเกิดข้อผิดพลาด ส่วน `.ps1` เรียกโดยตรงได้สำหรับ terminal และระบบอัตโนมัติ
+
+ใช้ `scripts/start-frontend.ps1` และ `scripts/start-backend.ps1` แยกหน้าต่าง PowerShell ทั้งสองสคริปต์รันแบบ production ในหน้าต่างปัจจุบัน หยุดด้วย `Ctrl+C` ไม่ได้ติดตั้งเป็น Windows Service หรือเปิดอัตโนมัติหลัง reboot
+
+เตรียม Node.js ที่ตรงกับ Next.js ใน `package-lock.json` พร้อม npm และ Go ตาม `backend/go.mod` ใน `PATH` ต้องมี MySQL พร้อม database/user และตั้งค่า `.env.local` ที่ root จาก `.env.example` โดยแก้ `DB_DSN` ให้ชี้ MySQL ที่ VM เข้าถึงได้ Backend โหลดไฟล์นี้เอง และใช้ `backend/.env.local` เป็น fallback
+
+ค่า OCR URL, Google Drive credentials และ path ที่ใช้ใน Docker ต้องเปลี่ยนเป็น URL/path ที่ Windows เข้าถึงได้ หากใช้ประมวลผลเอกสารหรือพิมพ์รายงาน ให้เตรียม Python, Poppler (`pdfinfo`, `pdftoppm`) และ WeasyPrint พร้อม native libraries ด้วย
+
+ตรวจความพร้อมก่อนเปิด service:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\check-readiness.ps1
+# หากเปลี่ยนพอร์ต
+.\scripts\check-readiness.ps1 -FrontendPort 4040 -BackendPort 9090
+```
+
+สคริปต์ตรวจ Node.js ตาม `package-lock.json`, npm, Go ตาม `backend/go.mod`, config และการ bind พอร์ต frontend/backend จากนั้นใช้ backend โหลด `.env.local` ตามกฎเดิมและเชื่อมต่อ MySQL ด้วย `DB_DSN` เพื่อรัน `SELECT 1` จำกัดเวลาการเชื่อมต่อ/อ่าน/เขียน 10 วินาที ไม่รัน migration หรือเปิด worker และไม่แสดง DSN/รหัสผ่าน เมื่อผ่านทั้งหมดจะแสดง `DATABASE_OK` และ `READINESS_OK`; หากไม่ผ่านจะจบด้วย exit code ไม่เป็นศูนย์
+
+ต้องหยุด service เดิมก่อนตรวจพอร์ต สคริปต์นี้ไม่ตรวจ firewall จากเครื่องภายนอก, OCR, Google Drive, SMTP หรือสิทธิ์สร้าง/แก้ตาราง และไม่ติดตั้ง dependencies ให้ การตรวจฐานข้อมูลครั้งแรกอาจใช้เวลา compile/download Go modules โดยเวลา compile ไม่รวมใน timeout ของ MySQL
+
+รันจาก root ของโปรเจกต์ โดยเริ่ม backend ก่อน:
+
+```powershell
+# หน้าต่างที่ 1: build และรัน backend พอร์ต 8080
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1
+
+# หน้าต่างที่ 2: ติดตั้ง npm dependencies หากยังไม่มี, build และรัน frontend พอร์ต 3030
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-frontend.ps1
+```
+
+เปิด `http://<VM-IP>:3030` และตรวจ backend ผ่าน `http://<VM-IP>:3030/backend/health` หากต้องเข้าจากเครื่องอื่น ให้เปิด inbound TCP พอร์ต frontend ใน Windows Firewall/กฎ network ของ VM
+
+เปลี่ยนพอร์ตได้ เช่น backend 9090 และ frontend 4040:
+
+```powershell
+.\scripts\start-backend.ps1 -Port 9090
+.\scripts\start-frontend.ps1 -Port 4040 -BackendUrl http://localhost:9090
+```
+
+Frontend ใช้ `/backend` เพื่อ proxy ไป backend บน VM โดยไม่ให้ browser ของผู้ใช้อ้างถึง localhost ของตนเอง สคริปต์กำหนด `NEXT_PUBLIC_API_URL` และ `BACKEND_INTERNAL_URL` ให้ระหว่าง build และรัน หากเปลี่ยน backend URL ต้อง build frontend ใหม่ ส่วนเปลี่ยนพอร์ต frontend อย่างเดียวไม่ต้อง build ใหม่
+
+ครั้งถัดไปใช้ `-SkipBuild` ได้ทั้งสองสคริปต์เมื่อมี build แล้วและไม่มีการแก้ source/dependencies/config ที่มีผลต่อ build หากเปลี่ยน dependencies ให้รัน `npm ci` ก่อน build ใหม่ สคริปต์ backend รันจากโฟลเดอร์ `backend` เพื่อรักษาตำแหน่ง storage และไฟล์ประกอบเดิม
+
+ตรวจสคริปต์โดยไม่เปิด service จริงได้ด้วย `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-start-services.ps1`
+
+ตรวจชุดทดสอบสคริปต์ความพร้อมโดยไม่ต่อฐานข้อมูลจริงได้ด้วย `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-readiness.ps1` ส่วนชุดทดสอบ Go รันด้วย `go test . -run TestCheckDatabase` จากโฟลเดอร์ `backend`
+
 ## เริ่มฐานข้อมูลและ API ด้วย Docker
 
 ขั้นตอน build image ด้วย Docker, ส่งไฟล์ `.tar` ผ่าน SCP และ deploy บน server ด้วย Podman พร้อม Cloudflared `proxy-net` อยู่ที่ [DEPLOY_PODMAN.md](DEPLOY_PODMAN.md)
@@ -220,16 +269,18 @@ EXPIRY_CRON=10 5 * * *
    .\scripts\setup-google-drive.ps1 -AccountEmail docflow-system@gmail.com
    ```
 
-   เบราว์เซอร์จะเปิดให้ลงชื่อเข้าใช้ด้วย Gmail ระบบและอนุญาต Google Cloud CLI ให้เข้าถึง Drive สคริปต์ใช้ `gcloud auth login --enable-gdrive-access --update-adc` แล้วบันทึก credential ที่ `secrets/google-drive-oauth.json` วิธีนี้ไม่ต้องสร้าง Cloud project, OAuth client หรือ billing account เอง
+   ครั้งแรกเบราว์เซอร์จะเปิดให้ลงชื่อเข้าใช้ด้วย Gmail ระบบและอนุญาต Google Cloud CLI ให้เข้าถึง Drive สคริปต์ใช้ `gcloud auth login --enable-gdrive-access --update-adc` แล้วบันทึก credential ที่ `secrets/google-drive-oauth.json` วิธีนี้ไม่ต้องสร้าง Cloud project, OAuth client หรือ billing account เอง
+
+   สคริปต์ทดสอบต่ออายุ access token ด้วย refresh token และตรวจว่า Drive ตรงกับอีเมลที่ระบุ ก่อนบันทึก `GOOGLE_DRIVE_ACCOUNT_EMAIL` และ path credential แบบ absolute ของ Windows ลง `.env.local` โดยรักษาค่าอื่นไว้ หากมีเพียง `backend/.env.local` จะอัปเดตไฟล์นั้นแทน รันซ้ำจะใช้ credential เดิมและตรวจการเชื่อมต่อโดยไม่เปิดล็อกอินใหม่หรือเขียนทับ credential จากนั้น restart backend ด้วย `scripts/start-backend.ps1` เมื่อ backend ทำงาน Google client จะต่ออายุ access token ให้อัตโนมัติ ไม่ต้องรัน setup ทุกครั้งที่เปิดระบบ
 3. แชร์โฟลเดอร์เป้าหมายให้ **Gmail ระบบ** เป็น Editor เพื่อให้เปลี่ยนชื่อไฟล์ได้ และตรวจสิทธิ์ของโฟลเดอร์ย่อยหรือ Shared Drive ที่ต้องการนำเข้าด้วย ใช้ Gmail นี้สำหรับระบบโดยเฉพาะและอย่าเก็บไฟล์ส่วนตัวไว้ในบัญชี
-4. ตั้งค่า environment ของ backend:
+4. สำหรับ backend บน Windows สคริปต์ตั้งค่า environment ในไฟล์ให้แล้ว หากใช้ Docker/Podman ให้เปลี่ยน path เป็นตำแหน่งภายใน container:
 
    ```env
    GOOGLE_DRIVE_ACCOUNT_EMAIL=docflow-system@gmail.com
    GOOGLE_DRIVE_CREDENTIALS_FILE=/run/secrets/google-drive-oauth.json
    ```
 
-   ใช้ path จริงของไฟล์เมื่อรัน backend โดยตรง ส่วน container ใช้ path `/run/secrets/google-drive-oauth.json` และ mount ไฟล์แบบ read-only ด้วย compose override ที่มีให้
+   Container ใช้ path `/run/secrets/google-drive-oauth.json` และ mount ไฟล์แบบ read-only ด้วย compose override ที่มีให้ หากตั้ง environment ใน process ไว้เอง ค่านั้นจะมีลำดับความสำคัญเหนือ `.env.local` และบัญชี Windows ที่รัน backend ต้องมีสิทธิ์อ่านไฟล์ credential
 5. เริ่ม backend พร้อม secret mount:
 
    ```powershell
@@ -242,6 +293,8 @@ EXPIRY_CRON=10 5 * * *
 ระหว่างนำเข้า ระบบใช้วันที่สร้างไฟล์ใน Drive ตามเวลา Asia/Bangkok เปลี่ยนชื่อเป็น `YYYY_MM_DD_<ชื่อเดิม>.<นามสกุล>` (Google Docs/Slides เป็น PDF และ Sheets เป็น XLSX) และเก็บลิงก์ Drive ไว้ในหน้าเอกสาร การกด **ดึงไฟล์ตอนนี้** จะปรับชื่อให้ไฟล์ที่เคยนำเข้าแล้วด้วย ผู้เปิดลิงก์ต้นฉบับต้องมีสิทธิ์เข้าถึง Drive แยกต่างหาก
 
 วิธีนี้ไม่ใช้ OAuth consent screen ของโปรเจกต์เรา จึงไม่ติดข้อจำกัด token 7 วันจากสถานะ Testing ตามกฎของ Google; token ยังอาจถูกเพิกถอนหรือหมดอายุเมื่อไม่มีการใช้งานนาน 6 เดือน [เงื่อนไขอายุ refresh token](https://developers.google.com/identity/protocols/oauth2#expiration)
+
+หากถูกเพิกถอนสิทธิ์หรือพบ `invalid_grant` ให้ย้ายไฟล์ credential เดิมไปเก็บอย่างปลอดภัย แล้วรัน setup เพื่อล็อกอินใหม่ การผ่านขั้นตอน setup ยืนยันได้ว่าต่ออายุ token และเข้าถึงบัญชี Drive ได้ แต่ต้องทดสอบสิทธิ์ Editor ของโฟลเดอร์และเปิดนำเข้าอัตโนมัติในหน้า Google Drive แยกต่างหาก ตรวจชุดทดสอบ setup โดยไม่ล็อกอินจริงได้ด้วย `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-google-drive-setup.ps1`
 
 **ข้อควรทราบ:** Google ระบุว่า `gcloud auth login` เหมาะกับการใช้งานของคนบนเครื่องพัฒนา และไม่แนะนำให้นำ credential ผู้ใช้ไปใช้กับ workload อัตโนมัติบน server ถ้าใช้แนวทางนี้ ให้เก็บ JSON ใน secret ของ backend เท่านั้นและใช้ Gmail เฉพาะระบบ [แนวทาง Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/authenticate)
 
