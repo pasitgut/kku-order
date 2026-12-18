@@ -4,6 +4,14 @@
 
 Go backend ใน `backend/`, Next.js frontend ใน `src/` ข้อความที่ผู้ใช้เห็นและคอมเมนต์ในโค้ดเขียนเป็นภาษาไทย
 
+## โครงสร้าง backend
+
+- `backend/cmd/server/main.go` — entrypoint และ cron scheduler
+- `backend/internal/<domain>` — โค้ดแยกตามโดเมน: `api`, `auth`, `audit`, `config`, `database` (migrations + schema.dbml), `directory`, `document`, `extraction`, `httpx`, `importer`, `model`, `profile`, `report`, `search`, `settings`, `textutil`, `thai`, `usersync`
+- `backend/tests` — integration/unit tests ทั้งหมด (package `tests`)
+- `backend/scripts` — `ocr_worker.py`, `report_pdf.py`; `backend/assets/fonts` — ฟอนต์รายงาน PDF
+- รัน backend จาก `backend/`: `go run ./cmd/server`
+
 ## Branch และงานของทีม
 
 - `feat/thaidoc-ocr` คือ branch ที่ขึ้น VM จริง (worktree `~/kku/kku-order-thaidoc`) ส่วน `main` เป็นของเพื่อนร่วมทีม (pasitgut) ทั้งสองฝั่ง merge เข้าหากันเป็นระยะ
@@ -12,7 +20,7 @@ Go backend ใน `backend/`, Next.js frontend ใน `src/` ข้อควา�
 
 ## เทสต์
 
-- frontend: `npm test` (node --test) · `npx tsc --noEmit -p .` · `npx eslint src`
+- frontend: `npm test` (node --test ต้องใช้ Node.js 26 ขึ้นไป เพราะรันไฟล์ `.ts` โดยตรง) · `npx tsc --noEmit -p .` · `npx eslint src`
 - backend: เทสต์ที่แตะฐานข้อมูลจะถูกข้ามถ้าไม่ตั้ง `DOCFLOW_TEST_DSN` ต้องรันกับ MySQL จริงทุกครั้งที่แก้ handler หรือ query:
   ```sh
   docker exec docflow-mysql mysql -uroot -proot-docflow -e "CREATE DATABASE IF NOT EXISTS docflow_test; GRANT ALL ON docflow_test.* TO 'docflow'@'%';"
@@ -30,6 +38,6 @@ Go backend ใน `backend/`, Next.js frontend ใน `src/` ข้อควา�
 
 ## ข้อมูลที่ OCR ให้มาต่างกันในแต่ละเอกสาร
 
-- วันที่: อ่านด้วย `normalizeThaiDate` / `parseDateForField` (`backend/thai_date.go`) เท่านั้น ห้ามใช้ `time.Parse` กับค่าที่มาจาก OCR หรือจากผู้ใช้
-- ชื่อ: แยกตำแหน่งวิชาการออกจากชื่อด้วย `splitThaiHonorific` / `nameAndPosition` (`backend/thai_name.go`) ก่อนเก็บหรือนำไปจับคู่
-- ชื่อที่ตรงเป๊ะ (EXACT) และชื่อที่เคยผูกไว้ (ALIAS) ผูกกับบุคคลให้เอง ส่วนชื่อที่ใกล้เคียง (FUZZY) เป็นแค่ข้อเสนอ ห้ามผูกเอง (`asSuggestion` ใน `backend/directory_matching.go`)
+- วันที่: อ่านด้วย `normalizeThaiDate` / `parseDateForField` (`backend/internal/thai/date.go`) เท่านั้น ห้ามใช้ `time.Parse` กับค่าที่มาจาก OCR หรือจากผู้ใช้
+- ชื่อ: แยกตำแหน่งวิชาการออกจากชื่อด้วย `splitThaiHonorific` / `nameAndPosition` (`backend/internal/directory/names.go`) ก่อนเก็บหรือนำไปจับคู่
+- ชื่อที่ตรงเป๊ะ (EXACT) และชื่อที่เคยผูกไว้ (ALIAS) ผูกกับบุคคลให้เอง ส่วนชื่อที่ใกล้เคียง (FUZZY) เป็นแค่ข้อเสนอ ห้ามผูกเอง (`asSuggestion` ใน `backend/internal/directory/matching.go`)

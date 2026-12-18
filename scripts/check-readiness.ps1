@@ -20,10 +20,10 @@ try {
         }
     }
 
-    $lock = Get-Content -LiteralPath 'package-lock.json' -Raw | ConvertFrom-Json
-    $nodeRequirement = $lock.packages.'node_modules/next'.engines.node
+    $packageJson = Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json
+    $nodeRequirement = $packageJson.engines.node
     if ($nodeRequirement -notmatch '^>=(\d+\.\d+\.\d+)$') {
-        throw 'Cannot determine the required Node.js version from package-lock.json.'
+        throw 'Cannot determine the required Node.js version from package.json.'
     }
     $minimumNode = [version]$Matches[1]
     $nodeVersion = & node.exe --version
@@ -65,7 +65,7 @@ try {
     # Use the backend's own environment loader and MySQL driver; never parse or print credentials here.
     Push-Location -LiteralPath 'backend'
     try {
-        & go.exe run . --check-db
+        & go.exe run ./cmd/server --check-db
         if ($LASTEXITCODE -ne 0) { throw 'Database check failed. See DATABASE_ERROR above; Go compilation errors must also be resolved.' }
     } finally { Pop-Location }
     Write-Output 'READINESS_OK'

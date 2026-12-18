@@ -95,7 +95,7 @@ class BackendFixture {
     $calls.Clear()
     & "$fixture/scripts/start-backend.ps1"
     Assert ($calls.Count -eq 1) 'Backend should build once.'
-    Assert ($calls[0] -eq "go build -o $fixture\build\docflow-api.exe .|$fixture\backend") 'Wrong Go build command or directory.'
+    Assert ($calls[0] -eq "go build -o $fixture\build\docflow-api.exe ./cmd/server|$fixture\backend") 'Wrong Go build command or directory.'
     Assert ((Get-Content -LiteralPath $env:DOCFLOW_TEST_LOG -Raw) -eq "api|$fixture\backend|8080|release") 'Wrong backend defaults.'
     Assert ($env:PORT -eq '7777' -and $env:GIN_MODE -eq 'debug') 'Backend leaked environment.'
     Assert ("$PWD" -eq $originalDirectory) 'Backend changed caller directory.'

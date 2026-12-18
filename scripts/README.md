@@ -128,7 +128,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-google-dr
 node --test .\scripts\test-launchers.test.mjs
 ```
 
-ชุดทดสอบ launcher ใช้ Windows พร้อม Node.js, Windows PowerShell และ PowerShell 7 โดยเปิดโปรเซสทดสอบแบบซ่อนหน้าต่างและใช้ fixture แทน service จริง ส่วน Go database tests รัน `go test . -run TestCheckDatabase` จากโฟลเดอร์ `backend`
+ชุดทดสอบ launcher ใช้ Windows พร้อม Node.js, Windows PowerShell และ PowerShell 7 โดยเปิดโปรเซสทดสอบแบบซ่อนหน้าต่างและใช้ fixture แทน service จริง ส่วน Go database tests รัน `go test ./tests -run TestCheckDatabase` จากโฟลเดอร์ `backend` (ต้องมี Node.js 26 ขึ้นไปสำหรับ frontend tests)
 
 ## Deploy จาก macOS/Linux ไป Linux VM
 

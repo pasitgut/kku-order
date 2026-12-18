@@ -5,7 +5,7 @@ $global:docflowReadinessTest = @{ ExitCode = 0; DatabaseExitCode = 0; Calls = [C
 $previousDsn = $env:DB_DSN
 $env:DB_DSN = $null
 
-function node.exe { $global:LASTEXITCODE = 0; 'v22.0.0' }
+function node.exe { $global:LASTEXITCODE = 0; 'v26.0.0' }
 function npm.cmd { $global:LASTEXITCODE = 0; '10.0.0' }
 function go.exe {
     $global:docflowReadinessTest.Calls.Add("$args|$PWD")
@@ -30,7 +30,7 @@ try {
     New-Item -ItemType Directory -Path "$fixture/scripts", "$fixture/backend" -Force | Out-Null
     Copy-Item -LiteralPath "$PSScriptRoot/check-readiness.ps1" -Destination "$fixture/scripts"
     Set-Content -LiteralPath "$fixture/backend/go.mod" -Value "module fixture`ngo 1.27"
-    Set-Content -LiteralPath "$fixture/package-lock.json" -Value '{"packages":{"node_modules/next":{"engines":{"node":">=20.9.0"}}}}'
+    Set-Content -LiteralPath "$fixture/package.json" -Value '{"engines":{"node":">=26.0.0"}}'
     Set-Content -LiteralPath "$fixture/.env.local" -Value 'DB_DSN=user:secret@tcp(localhost:3306)/docflow'
 
     # Use ephemeral ports so tests never depend on frontend/backend defaults being free.
@@ -45,7 +45,7 @@ try {
 
     $result = & "$fixture/scripts/check-readiness.ps1" -FrontendPort $firstPort -BackendPort $secondPort
     Assert ($result -contains 'READINESS_OK') 'Readiness did not pass.'
-    Assert ($global:docflowReadinessTest.Calls -contains "run . --check-db|$fixture\backend") 'Database check must run from backend.'
+    Assert ($global:docflowReadinessTest.Calls -contains "run ./cmd/server --check-db|$fixture\backend") 'Database check must run from backend.'
     Assert ("$PWD" -eq $originalDirectory) 'Readiness changed caller directory.'
 
     $global:docflowReadinessTest.DatabaseExitCode = 1

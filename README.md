@@ -4,13 +4,15 @@
 
 โปรเจกต์นี้เป็นโครงตั้งต้นที่รันได้สำหรับ TOR ฉบับร่าง โดยแยกเป็น
 
-- `Next.js 16` App Router สำหรับเว็บแอปและหน้าจอการทำงานหลัก
+- `Next.js 16` App Router (Node.js 26) สำหรับเว็บแอปและหน้าจอการทำงานหลัก
 - `Go + Gin + GORM` สำหรับ REST API
 - `MySQL 8.4` สำหรับฐานข้อมูลและประวัติการแก้ไข
+- `Python 3.15` + `WeasyPrint 70` สำหรับรายงาน PDF
 - `Docker Compose` สำหรับจำลอง MySQL และ API ในเครื่อง
 - Next.js ใช้ same-origin proxy `/backend/*` ไปยัง API container เพื่อให้ browser ของผู้ใช้เชื่อมต่อ backend จริงได้โดยไม่อ้าง `localhost` ของเครื่องผู้ใช้
 - `IMPORT_DIR` สำหรับดึงเอกสารจากโฟลเดอร์ที่กำหนดทุก 5 นาที โดยไม่สร้างรายการซ้ำจาก file hash
-- `backend/migrations/*.sql` สำหรับ migration แบบมี version และ `schema_migrations`
+- `backend/internal/database/migrations/*.sql` สำหรับ migration แบบมี version และ `schema_migrations`
+- โครงสร้าง backend: `cmd/server` (entrypoint) และ `internal/<domain>` (config, model, auth, directory, document, extraction, settings, audit, report, search, profile, usersync, importer, api, database, thai, textutil, httpx) โดยรวมเทสต์ไว้ที่ `backend/tests`
 - `backend/one-ocr` สำหรับ OCR ภาษาไทยที่ทำงานภายในระบบ
 - Scheduled sync สำหรับดึงรายชื่อผู้ใช้งานจากระบบของวิทยาลัยทุกวันเวลา 05:00 น. ตามเวลา `Asia/Bangkok`
 
@@ -38,9 +40,9 @@ npm run dev
 
 ใช้ `scripts/start-frontend.ps1` และ `scripts/start-backend.ps1` แยกหน้าต่าง PowerShell ทั้งสองสคริปต์รันแบบ production ในหน้าต่างปัจจุบัน หยุดด้วย `Ctrl+C` ไม่ได้ติดตั้งเป็น Windows Service หรือเปิดอัตโนมัติหลัง reboot
 
-เตรียม Node.js ที่ตรงกับ Next.js ใน `package-lock.json` พร้อม npm และ Go ตาม `backend/go.mod` ใน `PATH` ต้องมี MySQL พร้อม database/user และตั้งค่า `.env.local` ที่ root จาก `.env.example` โดยแก้ `DB_DSN` ให้ชี้ MySQL ที่ VM เข้าถึงได้ Backend โหลดไฟล์นี้เอง และใช้ `backend/.env.local` เป็น fallback
+เตรียม Node.js 26 ขึ้นไป (ดู `engines` ใน `package.json` โดย `npm test` ใช้ TypeScript runner ของ Node โดยตรง) พร้อม npm และ Go 1.27 ตาม `backend/go.mod` ใน `PATH` ต้องมี MySQL พร้อม database/user และตั้งค่า `.env.local` ที่ root จาก `.env.example` โดยแก้ `DB_DSN` ให้ชี้ MySQL ที่ VM เข้าถึงได้ Backend โหลดไฟล์นี้เอง และใช้ `backend/.env.local` เป็น fallback
 
-ค่า OCR URL, Google Drive credentials และ path ที่ใช้ใน Docker ต้องเปลี่ยนเป็น URL/path ที่ Windows เข้าถึงได้ หากใช้ประมวลผลเอกสารหรือพิมพ์รายงาน ให้เตรียม Python, Poppler (`pdfinfo`, `pdftoppm`) และ WeasyPrint พร้อม native libraries ด้วย
+ค่า OCR URL, Google Drive credentials และ path ที่ใช้ใน Docker ต้องเปลี่ยนเป็น URL/path ที่ Windows เข้าถึงได้ หากใช้ประมวลผลเอกสารหรือพิมพ์รายงาน ให้เตรียม Python 3.15, Poppler (`pdfinfo`, `pdftoppm`) และ WeasyPrint 70 พร้อม native libraries ด้วย
 
 ตรวจความพร้อมก่อนเปิด service:
 
@@ -79,7 +81,7 @@ Frontend ใช้ `/backend` เพื่อ proxy ไป backend บน VM โ
 
 ตรวจสคริปต์โดยไม่เปิด service จริงได้ด้วย `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-start-services.ps1`
 
-ตรวจชุดทดสอบสคริปต์ความพร้อมโดยไม่ต่อฐานข้อมูลจริงได้ด้วย `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-readiness.ps1` ส่วนชุดทดสอบ Go รันด้วย `go test . -run TestCheckDatabase` จากโฟลเดอร์ `backend`
+ตรวจชุดทดสอบสคริปต์ความพร้อมโดยไม่ต่อฐานข้อมูลจริงได้ด้วย `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-readiness.ps1` ส่วนชุดทดสอบ Go รันด้วย `go test ./tests -run TestCheckDatabase` จากโฟลเดอร์ `backend`
 
 ## เริ่มฐานข้อมูลและ API ด้วย Docker
 
@@ -113,12 +115,12 @@ API container จะโหลด `.env.local` เข้าไปโดยตร�
 
 สคริปต์จะ upload `malicious_file__open_with_care.pdf` และ `kku.pdf` ผ่าน API, รอ worker ประมวลผล และรายงานจำนวนหน้า รายชื่อ ฟิลด์ และ OCR provider จากข้อมูลที่อ่านกลับจากฐานข้อมูล
 
-ถ้ารัน backend โดยตรง ให้รันจากโฟลเดอร์ `backend` ด้วย `go run .` เพื่อให้ Go compile ไฟล์ทั้งหมดใน package เดียวกัน โดยต้องมี MySQL ที่สร้าง database/user ตามค่า `DB_DSN` ก่อน Backend จะโหลด `.env.local` จาก root ของโปรเจกต์ให้อัตโนมัติ โดย environment ที่กำหนดไว้ใน process จะมีลำดับความสำคัญสูงกว่า หากไม่มีไฟล์ที่ root จะใช้ `backend/.env.local` เป็น fallback
+ถ้ารัน backend โดยตรง ให้รันจากโฟลเดอร์ `backend` ด้วย `go run ./cmd/server` (entrypoint อยู่ที่ `backend/cmd/server/main.go`) โดยต้องมี MySQL ที่สร้าง database/user ตามค่า `DB_DSN` ก่อน Backend จะโหลด `.env.local` จาก root ของโปรเจกต์ให้อัตโนมัติ โดย environment ที่กำหนดไว้ใน process จะมีลำดับความสำคัญสูงกว่า หากไม่มีไฟล์ที่ root จะใช้ `backend/.env.local` เป็น fallback
 
 ```powershell
 cd backend
 $env:DB_DSN = 'docflow:docflow@tcp(localhost:3307)/docflow?charset=utf8mb4&parseTime=True&loc=Local'
-go run .
+go run ./cmd/server
 ```
 
 ถ้าใช้ MySQL ที่ติดตั้งอยู่บนเครื่องแล้ว ต้องสร้างสิทธิ์ให้ตรงกับ DSN ก่อน (ใช้บัญชี administrator ของ MySQL):
@@ -133,7 +135,7 @@ FLUSH PRIVILEGES;
 
 ถ้าจะใช้ MySQL80 เดิมที่พอร์ต `3306` ให้เปลี่ยนค่าในคำสั่งเป็น `tcp(localhost:3306)` หลังสร้าง user สำเร็จ
 
-เมื่อใช้ Docker Compose, API container ต้องใช้ `mysql:3306` ภายใน network และไม่ควรสตาร์ท API ซ้ำด้วย `go run .` บน host
+เมื่อใช้ Docker Compose, API container ต้องใช้ `mysql:3306` ภายใน network และไม่ควรสตาร์ท API ซ้ำด้วย `go run ./cmd/server` บน host
 
 สำหรับ production ให้ตั้ง `AUTH_REQUIRED=true` และให้ reverse proxy/SSO ของมหาวิทยาลัยส่ง header `X-Auth-Request-User` กับ `X-Auth-Request-Role` หลังตรวจสอบตัวตนแล้ว โดย role ที่เขียนข้อมูลได้คือ `ADMIN` หรือ `STAFF`; ผู้ใช้ที่ไม่ได้ระบุ role จะถูกปฏิบัติเป็น `VIEWER` เมื่อเปิด auth แบบบังคับ (กำหนด `AUTH_DEFAULT_ROLE=VIEWER` ได้อย่างชัดเจน)
 
@@ -147,7 +149,7 @@ FLUSH PRIVILEGES;
 
 เซสชันมีอายุ 12 ชั่วโมงและเก็บในหน่วยความจำของ API process เดียว การรีสตาร์ต API จะออกจากระบบทุกคน เมื่อเชื่อม SSO ของมหาวิทยาลัยให้ตั้ง `AUTH_REQUIRED=true`, ปิด `GOOGLE_AUTH_ENABLED` และกำหนด header ที่ trusted proxy ส่งมา หากเปิดทั้งสองโหมด ระบบเลือก SSO
 
-ไม่ควรใช้ `go run main.go` เพราะคำสั่งนี้จะ compile เฉพาะ `main.go` และจะมองไม่เห็นฟังก์ชันที่อยู่ในไฟล์ `sync.go` เช่น `NewUserSyncService` และ `userSyncHandler`
+ไม่ควรใช้ `go run cmd/server/main.go` เพราะคำสั่งนี้จะ compile เฉพาะไฟล์เดียวและจะมองไม่เห็นแพ็กเกจอื่นใน `internal/` ให้ใช้ `go run ./cmd/server` เสมอ
 
 หลังจากเริ่มแล้ว
 
@@ -203,7 +205,7 @@ Migration ชุดนี้เป็น baseline ใหม่สำหรับ
 
 `documents` เป็นแหล่งข้อมูลหลักของเอกสารและเป็น parent ของข้อมูลสกัด baseline ไม่สร้างตารางเอกสารและกรรมการชุดเก่าที่ซ้ำ
 
-เมื่อ API เริ่มทำงาน ระบบจะรัน migration ใน `backend/migrations` ตามลำดับและบันทึก version ไว้ใน `schema_migrations` ไม่ใช้ `AutoMigrate` เป็นตัวควบคุม schema หลัก ตารางที่สร้างครอบคลุม:
+เมื่อ API เริ่มทำงาน ระบบจะรัน migration ใน `backend/internal/database/migrations` ตามลำดับและบันทึก version ไว้ใน `schema_migrations` ไม่ใช้ `AutoMigrate` เป็นตัวควบคุม schema หลัก ตารางที่สร้างครอบคลุม:
 
 - `documents` และ `extracted_fields` สำหรับเอกสารและข้อมูลสกัด
 - `appointments` สำหรับชื่อ ตำแหน่ง บทบาท หน้าที่ ความมั่นใจ ตำแหน่งบนหน้าเอกสาร และการยืนยัน

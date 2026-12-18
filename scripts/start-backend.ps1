@@ -23,7 +23,7 @@ try {
             throw 'Install Go matching backend/go.mod and add it to PATH first.'
         }
         New-Item -ItemType Directory -Path $buildDirectory -Force | Out-Null
-        & go.exe build -o $executable .
+        & go.exe build -o $executable ./cmd/server
         if ($LASTEXITCODE -ne 0) { throw "Backend build failed (exit $LASTEXITCODE)." }
     }
     if (-not (Test-Path -LiteralPath $executable)) {

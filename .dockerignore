@@ -15,3 +15,5 @@ secrets
 deploy/secrets
 .env*
 !.env.example
+deploy/.env*
+deploy/ocr/.env*
